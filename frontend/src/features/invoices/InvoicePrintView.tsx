@@ -41,6 +41,13 @@ export function InvoicePrintView({ bill, settings, paperSize }: InvoicePrintView
       </div>
 
       <div className="text-center border-b border-dashed border-slate-400 pb-2 mb-2">
+        {settings?.logoUrl && (
+          <img
+            src={settings.logoUrl}
+            alt={settings.shopName || 'Shop Logo'}
+            className={`mx-auto mb-1 object-contain ${isA4 ? 'h-12 max-w-[140px]' : 'h-9 max-w-[96px]'}`}
+          />
+        )}
         <h3 className="font-bold text-base leading-tight">
           {settings?.shopName || 'Retail Store'}
         </h3>

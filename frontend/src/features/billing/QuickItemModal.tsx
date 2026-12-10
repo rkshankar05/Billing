@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -29,7 +30,8 @@ interface QuickItemModalProps {
 
 export function QuickItemModal({ open, onClose, onAdd }: QuickItemModalProps) {
   const { t } = useTranslation();
-  const { isAdmin } = useAuth();
+  const { isAdmin, settings } = useAuth();
+  const defaultGst = settings?.defaultGstPercent ?? '0';
 
   const {
     register,
@@ -43,11 +45,25 @@ export function QuickItemModal({ open, onClose, onAdd }: QuickItemModalProps) {
       quantity: 1,
       unitPrice: '',
       costPrice: '',
-      taxPercent: '0',
+      taxPercent: defaultGst,
       unit: 'pcs',
       saveToInventory: false,
     },
   });
+
+  useEffect(() => {
+    if (open) {
+      reset({
+        name: '',
+        quantity: 1,
+        unitPrice: '',
+        costPrice: '',
+        taxPercent: defaultGst,
+        unit: 'pcs',
+        saveToInventory: false,
+      });
+    }
+  }, [open, defaultGst, reset]);
 
   const onSubmit = (values: QuickItemValues) => {
     onAdd({

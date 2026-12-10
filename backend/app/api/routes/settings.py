@@ -58,6 +58,9 @@ def _to_out(s: ShopSettings) -> ShopSettingsOut:
         showGstBreakdown=s.show_gst_breakdown,
         showAmountInWords=s.show_amount_in_words,
         showHsnOnInvoice=s.show_hsn_on_invoice,
+        defaultGstPercent=s.default_gst_percent or '0',
+        logoUrl=s.logo_url,
+        logoPublicId=s.logo_public_id,
     )
 
 
@@ -96,11 +99,17 @@ def update_settings(
         'showGstBreakdown': 'show_gst_breakdown',
         'showAmountInWords': 'show_amount_in_words',
         'showHsnOnInvoice': 'show_hsn_on_invoice',
+        'defaultGstPercent': 'default_gst_percent',
     }
     for k, col in mapping.items():
         val = getattr(payload, k)
         if val is not None:
             setattr(s, col, val)
+
+    if 'logoUrl' in payload.model_fields_set:
+        s.logo_url = payload.logoUrl or None
+    if 'logoPublicId' in payload.model_fields_set:
+        s.logo_public_id = payload.logoPublicId or None
 
     if 'customCategories' in payload.model_fields_set and payload.customCategories is not None:
         cleaned = list(dict.fromkeys(c.strip() for c in payload.customCategories if c.strip()))

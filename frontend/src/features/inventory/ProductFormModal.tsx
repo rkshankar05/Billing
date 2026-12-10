@@ -13,7 +13,6 @@ import { useTranslation } from '@/i18n';
 import { apiFetch, apiUploadFile } from '@/lib/api/client';
 import { compressImageToWebP } from '@/lib/image/compressToWebP';
 import {
-  POPULAR_CATEGORIES,
   type MediaUploadResponse,
   type Product,
   type Shape3D,
@@ -81,7 +80,8 @@ export function ProductFormModal({
   const [imageInfo, setImageInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const { data: categories = [...POPULAR_CATEGORIES] } = useQuery({
+  const fallbackCat = settings?.shopCategory?.trim() || 'General Retail';
+  const { data: categories = [fallbackCat] } = useQuery({
     queryKey: ['product-categories'],
     queryFn: () => apiFetch<string[]>('/api/products/categories'),
     enabled: open,
@@ -114,7 +114,7 @@ export function ProductFormModal({
       author: initialProduct?.author ?? '',
       publisher: initialProduct?.publisher ?? '',
       costPrice: initialProduct?.costPrice ?? '',
-      taxPercent: initialProduct?.taxPercent ?? '0',
+      taxPercent: initialProduct?.taxPercent ?? settings?.defaultGstPercent ?? '0',
       minStockAlert: initialProduct?.minStockAlert ?? 5,
       description: initialProduct?.description ?? '',
       colorHex: initialProduct?.colorHex ?? '#4338ca',
@@ -170,7 +170,7 @@ export function ProductFormModal({
         author: initialProduct?.author ?? '',
         publisher: initialProduct?.publisher ?? '',
         costPrice: initialProduct?.costPrice ?? '',
-        taxPercent: initialProduct?.taxPercent ?? '0',
+        taxPercent: initialProduct?.taxPercent ?? settings?.defaultGstPercent ?? '0',
         minStockAlert: initialProduct?.minStockAlert ?? 5,
         description: initialProduct?.description ?? '',
         colorHex: initialProduct?.colorHex ?? '#4338ca',
@@ -180,7 +180,7 @@ export function ProductFormModal({
         depthCm: initialProduct?.dimensionsCm?.depth ?? 6,
       });
     }
-  }, [open, initialProduct, reset, settings?.shopCategory]);
+  }, [open, initialProduct, reset, settings?.shopCategory, settings?.defaultGstPercent]);
 
   const productType = watch('productType');
 

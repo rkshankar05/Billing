@@ -2,14 +2,15 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Store } from 'lucide-react';
+import { ImagePlus, Store } from 'lucide-react';
 import { ShopTypeSelector } from '@/components/ShopTypeSelector';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
-import { apiFetch } from '@/lib/api/client';
-import type { PaperSize, ShopCategory } from '@/lib/types/domain';
+import { apiFetch, apiUploadFile } from '@/lib/api/client';
+import { compressImageToWebP } from '@/lib/image/compressToWebP';
+import type { MediaUploadResponse, PaperSize, ShopCategory } from '@/lib/types/domain';
 import { useAuth } from '@/features/auth/AuthContext';
 
 const setupSchema = z.object({
@@ -18,6 +19,7 @@ const setupSchema = z.object({
   phone: z.string().min(6, 'Phone is required'),
   address: z.string().min(3, 'Address is required'),
   gstin: z.string().optional(),
+  defaultGstPercent: z.string(),
   taxInclusive: z.boolean(),
   defaultPaperSize: z.enum(['a4', '80mm', '58mm']),
 });
@@ -28,6 +30,8 @@ export function ShopSetupPage({ onDone }: { onDone: () => void }) {
   const { t } = useTranslation();
   const { settings, refreshSettings } = useAuth();
   const [error, setError] = useState<string | null>(null);
+  const [logoUrl, setLogoUrl] = useState<string>(settings?.logoUrl ?? '');
+  const [logoPublicId, setLogoPublicId] = useState<string | undefined>(settings?.logoPublicId);
 
   const {
     register,
@@ -43,6 +47,7 @@ export function ShopSetupPage({ onDone }: { onDone: () => void }) {
       phone: settings?.phone ?? '',
       address: settings?.address ?? '',
       gstin: settings?.gstin ?? '',
+      defaultGstPercent: settings?.defaultGstPercent ?? '0',
       taxInclusive: settings?.taxInclusive ?? true,
       defaultPaperSize: (settings?.defaultPaperSize ?? '80mm') as PaperSize,
     },
@@ -53,7 +58,12 @@ export function ShopSetupPage({ onDone }: { onDone: () => void }) {
     try {
       await apiFetch('/api/settings', {
         method: 'PUT',
-        body: { ...values, setupCompleted: true },
+        body: {
+          ...values,
+          logoUrl: logoUrl || undefined,
+          logoPublicId: logoPublicId || undefined,
+          setupCompleted: true,
+        },
       });
       await refreshSettings();
       onDone();
@@ -135,7 +145,80 @@ export function ShopSetupPage({ onDone }: { onDone: () => void }) {
               )}
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="flex items-center gap-3 rounded-xl border border-border bg-muted/20 p-3">
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt="Company Logo"
+                  className="h-14 w-14 rounded-lg object-cover border border-border bg-card shrink-0"
+                />
+              ) : (
+                <div className="h-14 w-14 rounded-lg border border-dashed border-border bg-card flex items-center justify-center text-muted-foreground shrink-0">
+                  <Store className="h-5 w-5" />
+                </div>
+              )}
+              <div className="flex-1 min-w-0 space-y-1">
+                <p className="text-sm font-medium">Company Logo / Profile Picture (Optional)</p>
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 rounded-lg border border-input bg-card hover:bg-muted px-2.5 py-1 text-xs font-medium cursor-pointer">
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    <span>{logoUrl ? 'Change Logo' : 'Upload Logo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        try {
+                          const compressed = await compressImageToWebP(file);
+                          const webpFile = new File([compressed.blob], 'logo.webp', {
+                            type: 'image/webp',
+                          });
+                          const uploaded = await apiUploadFile<MediaUploadResponse>(
+                            '/api/media/upload',
+                            webpFile
+                          );
+                          setLogoUrl(uploaded.url);
+                          setLogoPublicId(uploaded.publicId ?? undefined);
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : 'Logo upload failed');
+                        } finally {
+                          e.target.value = '';
+                        }
+                      }}
+                    />
+                  </label>
+                  {logoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLogoUrl('');
+                        setLogoPublicId(undefined);
+                      }}
+                      className="text-xs text-muted-foreground hover:text-foreground underline"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-3 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Default Shop GST %</label>
+                <select
+                  {...register('defaultGstPercent')}
+                  className="flex h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm"
+                >
+                  <option value="0">0% (No GST)</option>
+                  <option value="5">5% GST</option>
+                  <option value="12">12% GST</option>
+                  <option value="18">18% GST</option>
+                  <option value="28">28% GST</option>
+                </select>
+              </div>
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">{t('setup.paperSize')}</label>
                 <select

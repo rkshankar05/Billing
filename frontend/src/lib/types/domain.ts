@@ -91,6 +91,9 @@ export interface ShopSettings {
   showGstBreakdown?: boolean;
   showAmountInWords?: boolean;
   showHsnOnInvoice?: boolean;
+  defaultGstPercent?: string;
+  logoUrl?: string;
+  logoPublicId?: string;
 }
 
 export type OtpPurpose = 'signup' | 'login' | 'reset_password';
@@ -159,6 +162,7 @@ export interface CartItem {
   expiryDate?: string;
   isQuickItem?: boolean;
   saveToInventory?: boolean;
+  priceOverridden?: boolean;
 }
 
 export interface DraftCart {

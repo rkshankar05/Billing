@@ -5,6 +5,7 @@ import {
   Cloud,
   Database,
   History,
+  ImagePlus,
   Percent,
   Plus,
   Printer,
@@ -24,13 +25,15 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { useAuth } from '@/features/auth/AuthContext';
 import { InvoicePrintView } from '@/features/invoices/InvoicePrintView';
-import { apiFetch, USE_MOCKS } from '@/lib/api/client';
+import { apiFetch, apiUploadFile, USE_MOCKS } from '@/lib/api/client';
+import { compressImageToWebP } from '@/lib/image/compressToWebP';
 import { mockSimulation, resetMockDb } from '@/lib/api/mockRouter';
 import type {
   AuthUser,
   Bill,
   CleanupHistoryResult,
   IntegrationStatus,
+  MediaUploadResponse,
   PaperSize,
   ShopSettings,
 } from '@/lib/types/domain';
@@ -339,6 +342,79 @@ export function SettingsPage() {
                 <CardTitle>Business Profile</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
+                <div className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-muted/20 p-3">
+                  {form.logoUrl ? (
+                    <img
+                      src={form.logoUrl}
+                      alt={form.shopName || 'Company Logo'}
+                      className="h-16 w-16 rounded-xl object-cover border border-border bg-card shrink-0"
+                    />
+                  ) : (
+                    <div className="h-16 w-16 rounded-xl border border-dashed border-border bg-card flex items-center justify-center text-muted-foreground shrink-0">
+                      <Store className="h-6 w-6" />
+                    </div>
+                  )}
+                  <div className="space-y-1.5 flex-1 min-w-[200px]">
+                    <p className="text-sm font-medium">Company Logo / Profile Picture</p>
+                    <p className="text-xs text-muted-foreground">
+                      Shown in your sidebar and printed on customer Tax Invoices (auto-compressed WebP &lt; 200 KB).
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <label className="inline-flex items-center gap-1.5 rounded-lg border border-input bg-card hover:bg-muted px-3 py-1.5 text-xs font-medium cursor-pointer">
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        <span>{form.logoUrl ? 'Change Logo' : 'Upload Logo'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            try {
+                              const compressed = await compressImageToWebP(file);
+                              const webpFile = new File([compressed.blob], 'logo.webp', {
+                                type: 'image/webp',
+                              });
+                              const uploaded = await apiUploadFile<MediaUploadResponse>(
+                                '/api/media/upload',
+                                webpFile
+                              );
+                              setForm((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      logoUrl: uploaded.url,
+                                      logoPublicId: uploaded.publicId ?? undefined,
+                                    }
+                                  : prev
+                              );
+                              setSavedMsg('Logo uploaded — click Save Settings to persist.');
+                            } catch (err) {
+                              setSavedMsg(err instanceof Error ? err.message : 'Logo upload failed');
+                            } finally {
+                              e.target.value = '';
+                            }
+                          }}
+                        />
+                      </label>
+                      {form.logoUrl && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            setForm((prev) =>
+                              prev ? { ...prev, logoUrl: '', logoPublicId: '' } : prev
+                            )
+                          }
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label className="text-sm font-medium">Shop Name</label>
@@ -514,7 +590,24 @@ export function SettingsPage() {
                   />
                 </label>
 
-                <div className="grid sm:grid-cols-2 gap-3">
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-sm font-medium">Default Shop GST %</label>
+                    <select
+                      value={form.defaultGstPercent ?? '0'}
+                      onChange={(e) => setForm({ ...form, defaultGstPercent: e.target.value })}
+                      className="flex h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm"
+                    >
+                      <option value="0">0% (No GST / Exempt)</option>
+                      <option value="5">5% GST</option>
+                      <option value="12">12% GST</option>
+                      <option value="18">18% GST</option>
+                      <option value="28">28% GST</option>
+                    </select>
+                    <p className="text-[11px] text-muted-foreground">
+                      Auto-applied to new inventory &amp; quick items.
+                    </p>
+                  </div>
                   <div className="space-y-1">
                     <label className="text-sm font-medium">Currency Symbol</label>
                     <Input

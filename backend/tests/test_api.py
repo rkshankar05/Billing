@@ -578,3 +578,146 @@ def test_otp_login_password_reset_and_real_gst_invoice():
         assert bill.status_code == 200
         assert bill.json()['billNumber'].startswith('GST-')
         assert bill.json()['items'][0]['hsnCode'] == '3004'
+
+
+def test_billing_cannot_exceed_stock_and_saas_category_isolation():
+    with TestClient(app) as client:
+        # 1. Create a Grocery SaaS shop via OTP
+        email = f'grocery-{uuid.uuid4().hex[:6]}@gmail.com'
+        otp_req = client.post(
+            '/api/auth/otp/request',
+            json={'identifier': email, 'purpose': 'signup'},
+        )
+        assert otp_req.status_code == 200
+        otp_code = otp_req.json()['devPreviewCode']
+
+        signup = client.post(
+            '/api/auth/signup',
+            json={
+                'ownerName': 'Vikram',
+                'shopName': 'Vikram Kirana',
+                'identifier': email,
+                'password': 'password123',
+                'shopCategory': 'Grocery / Kirana',
+                'otpCode': otp_code,
+            },
+        )
+        assert signup.status_code == 200
+        token = signup.json()['accessToken']
+
+        # 2. Verify SaaS category isolation: Grocery shop only sees Grocery & General Retail, not Medicines/Books/Hardware
+        cats = client.get('/api/products/categories', headers={'Authorization': f'Bearer {token}'})
+        assert cats.status_code == 200
+        cat_list = cats.json()
+        assert 'Grocery' in cat_list
+        assert 'General Retail' in cat_list
+        assert 'Medicines' not in cat_list
+        assert 'Books' not in cat_list
+        assert 'Hardware' not in cat_list
+
+        # 3. Create product with stockQty = 5
+        prod = client.post(
+            '/api/products',
+            json={
+                'name': 'Toor Dal 1kg',
+                'sellingPrice': '160.00',
+                'costPrice': '130.00',
+                'stockQty': 5,
+                'unit': 'kg',
+                'category': 'Grocery',
+                'productType': 'Grocery / Kirana',
+                'taxPercent': '5',
+                'minStockAlert': 2,
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert prod.status_code == 200
+        pid = prod.json()['id']
+
+        # 4. Attempt to bill 6 kg (> 5 in inventory) -> must be rejected with 400
+        over_bill = client.post(
+            '/api/bills',
+            json={
+                'idempotencyKey': f'over-bill-{uuid.uuid4()}',
+                'items': [
+                    {
+                        'productId': pid,
+                        'name': 'Toor Dal 1kg',
+                        'unit': 'kg',
+                        'quantity': 6,
+                        'unitPrice': '160.00',
+                        'taxPercent': '5',
+                        'discountMode': 'amount',
+                        'discountValue': '0',
+                    }
+                ],
+                'paymentMethod': 'cash',
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert over_bill.status_code == 400
+        assert 'Insufficient stock' in over_bill.json()['detail']
+
+        # 5. Billing 5 kg (= stockQty) succeeds and leaves 0 stock
+        ok_bill = client.post(
+            '/api/bills',
+            json={
+                'idempotencyKey': f'ok-bill-{uuid.uuid4()}',
+                'items': [
+                    {
+                        'productId': pid,
+                        'name': 'Toor Dal 1kg',
+                        'unit': 'kg',
+                        'quantity': 5,
+                        'unitPrice': '160.00',
+                        'taxPercent': '5',
+                        'discountMode': 'amount',
+                        'discountValue': '0',
+                    }
+                ],
+                'paymentMethod': 'cash',
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert ok_bill.status_code == 200
+
+        # 6. Billing 1 kg when stock is 0 -> rejected with 400
+        empty_bill = client.post(
+            '/api/bills',
+            json={
+                'idempotencyKey': f'empty-bill-{uuid.uuid4()}',
+                'items': [
+                    {
+                        'productId': pid,
+                        'name': 'Toor Dal 1kg',
+                        'unit': 'kg',
+                        'quantity': 1,
+                        'unitPrice': '160.00',
+                        'taxPercent': '5',
+                        'discountMode': 'amount',
+                        'discountValue': '0',
+                    }
+                ],
+                'paymentMethod': 'cash',
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert empty_bill.status_code == 400
+        assert 'out of stock' in empty_bill.json()['detail']
+
+        # 7. Shop defaultGstPercent & company logoUrl persistence
+        upd = client.put(
+            '/api/settings',
+            json={
+                'defaultGstPercent': '18',
+                'logoUrl': 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=',
+                'logoPublicId': 'vyaparbill/logo-demo',
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert upd.status_code == 200
+        assert upd.json()['defaultGstPercent'] == '18'
+        assert upd.json()['logoUrl'].startswith('data:image/webp;base64,')
+        assert upd.json()['logoPublicId'] == 'vyaparbill/logo-demo'
+
+

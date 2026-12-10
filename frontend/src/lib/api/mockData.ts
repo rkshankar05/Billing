@@ -38,6 +38,7 @@ export function createSeedMockDatabase(): MockDatabaseState {
       cashierMaxDiscountPct: 10,
       invoiceFooter: 'Thank you for shopping with us! Goods once sold can be returned within 7 days with bill.',
       setupCompleted: false,
+      defaultGstPercent: '0',
     },
     users: [
       {

@@ -97,7 +97,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 title="Switch or add shop"
               >
                 <p className="font-bold text-sm truncate flex items-center gap-1.5 group-hover:text-primary transition-colors">
-                  <Store className="h-4 w-4 text-primary shrink-0" />
+                  {settings?.logoUrl ? (
+                    <img
+                      src={settings.logoUrl}
+                      alt={settings.shopName}
+                      className="h-5 w-5 rounded object-cover shrink-0 border border-border"
+                    />
+                  ) : (
+                    <Store className="h-4 w-4 text-primary shrink-0" />
+                  )}
                   <span className="truncate">{settings?.shopName || t('app.name')}</span>
                   <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
                 </p>

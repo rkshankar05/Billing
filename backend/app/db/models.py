@@ -75,6 +75,9 @@ class ShopSettings(Base):
     show_gst_breakdown: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     show_amount_in_words: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     show_hsn_on_invoice: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    default_gst_percent: Mapped[str] = mapped_column(String(12), nullable=False, default='0')
+    logo_url: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    logo_public_id: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)
 
 
 class Product(Base):

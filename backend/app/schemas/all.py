@@ -128,6 +128,9 @@ class ShopSettingsOut(BaseModel):
     showGstBreakdown: bool = True
     showAmountInWords: bool = True
     showHsnOnInvoice: bool = True
+    defaultGstPercent: str = '0'
+    logoUrl: str | None = None
+    logoPublicId: str | None = None
 
 
 class ShopSettingsUpdateIn(BaseModel):
@@ -149,6 +152,9 @@ class ShopSettingsUpdateIn(BaseModel):
     showGstBreakdown: bool | None = None
     showAmountInWords: bool | None = None
     showHsnOnInvoice: bool | None = None
+    defaultGstPercent: str | None = None
+    logoUrl: str | None = None
+    logoPublicId: str | None = None
 
 
 class DimensionsCm(BaseModel):

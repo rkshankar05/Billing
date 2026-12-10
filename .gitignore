@@ -1,0 +1,27 @@
+# Environments & secrets
+.env
+.env.*
+!.env.example
+
+# Python / Backend
+backend/.venv/
+backend/__pycache__/
+backend/**/__pycache__/
+backend/*.db
+backend/*.sqlite*
+backend/.pytest_cache/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.wrangler/
+*.tsbuildinfo
+
+# AI / Agent assistant metadata (keep local, exclude from GitHub)
+AGENTS.md
+context.md
+.gemini/
+.claude/
+.cursor/
+.windsurf/
+.aider*

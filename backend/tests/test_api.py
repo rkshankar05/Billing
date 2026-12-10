@@ -1,0 +1,580 @@
+import uuid
+from fastapi.testclient import TestClient
+
+from app.core.config import settings
+from app.main import app
+
+
+def test_full_billing_flow_and_role_isolation():
+    idemp_key = f'pytest-{uuid.uuid4()}'
+    with TestClient(app) as client:
+        h = client.get('/api/health')
+        assert h.status_code == 200
+        assert h.json()['status'] == 'ok'
+
+        # Login as Admin
+        res = client.post('/api/auth/login', json={'identifier': 'admin', 'password': 'password'})
+        assert res.status_code == 200
+        admin_token = res.json()['accessToken']
+        assert 'vyapar_refresh_token' in res.cookies
+
+        # Refresh works via cookie
+        ref = client.post('/api/auth/refresh')
+        assert ref.status_code == 200
+        assert ref.json()['user']['username'] == 'admin'
+
+        # Admin sees costPrice & integrations status
+        prods = client.get(
+            '/api/products?q=Classmate',
+            headers={'Authorization': f'Bearer {admin_token}'},
+        )
+        assert prods.status_code == 200
+        item = prods.json()['items'][0]
+        assert item['costPrice'] is not None
+        initial_stock = item['stockQty']
+
+        integ = client.get(
+            '/api/system/integrations',
+            headers={'Authorization': f'Bearer {admin_token}'},
+        )
+        assert integ.status_code == 200
+        assert 'databaseEngine' in integ.json()
+
+        # Idempotent bill creation
+        bill_payload = {
+            'idempotencyKey': idemp_key,
+            'items': [
+                {
+                    'productId': item['id'],
+                    'name': item['name'],
+                    'unit': item['unit'],
+                    'quantity': 2,
+                    'unitPrice': item['sellingPrice'],
+                    'taxPercent': item['taxPercent'],
+                    'discountMode': 'amount',
+                    'discountValue': '0',
+                }
+            ],
+            'billDiscountMode': 'amount',
+            'billDiscountValue': '0',
+            'customerName': '',
+            'customerMobile': '',
+            'paymentMethod': 'cash',
+            'cashReceived': '200',
+        }
+        b1 = client.post(
+            '/api/bills',
+            json=bill_payload,
+            headers={
+                'Authorization': f'Bearer {admin_token}',
+                'Idempotency-Key': idemp_key,
+            },
+        )
+        assert b1.status_code == 200
+        b2 = client.post(
+            '/api/bills',
+            json=bill_payload,
+            headers={
+                'Authorization': f'Bearer {admin_token}',
+                'Idempotency-Key': idemp_key,
+            },
+        )
+        assert b2.status_code == 200
+        assert b1.json()['id'] == b2.json()['id']
+
+        prods_after = client.get(
+            '/api/products?q=Classmate',
+            headers={'Authorization': f'Bearer {admin_token}'},
+        )
+        assert prods_after.json()['items'][0]['stockQty'] == initial_stock - 2
+
+        # Cashier role isolation
+        cres = client.post('/api/auth/login', json={'identifier': 'cashier', 'password': 'password'})
+        assert cres.status_code == 200
+        cashier_token = cres.json()['accessToken']
+
+        c_prods = client.get(
+            '/api/products?q=Classmate',
+            headers={'Authorization': f'Bearer {cashier_token}'},
+        )
+        assert c_prods.json()['items'][0]['costPrice'] is None
+
+        c_bills = client.get(
+            '/api/bills',
+            headers={'Authorization': f'Bearer {cashier_token}'},
+        )
+        assert c_bills.json()['items'][0]['grossProfit'] is None
+
+        c_settings = client.put(
+            '/api/settings',
+            json={'shopName': 'Hacked'},
+            headers={'Authorization': f'Bearer {cashier_token}'},
+        )
+        assert c_settings.status_code == 403
+
+
+def test_mobile_and_gmail_signup_multi_shop_and_media_upload(monkeypatch):
+    mobile = f'98{uuid.uuid4().int % 100000000:08d}'
+    gmail = f'shop{uuid.uuid4().hex[:6]}@gmail.com'
+
+    with TestClient(app) as client:
+        # 1. Signup via Mobile Number with OTP
+        otp1 = client.post('/api/auth/otp/request', json={'identifier': f'+91 {mobile}', 'purpose': 'signup'})
+        assert otp1.status_code == 200
+        code1 = otp1.json()['devPreviewCode']
+        assert len(code1) == 6
+
+        s1 = client.post(
+            '/api/auth/signup',
+            json={
+                'ownerName': 'Vikram Patel',
+                'shopName': 'Patel Medicals',
+                'identifier': f'+91 {mobile}',
+                'password': 'secret123',
+                'shopCategory': 'pharmacy',
+                'otpCode': code1,
+            },
+        )
+        assert s1.status_code == 200
+        token1 = s1.json()['accessToken']
+        assert s1.json()['user']['mobile'] == mobile
+        assert s1.json()['user']['role'] == 'admin'
+
+        # Duplicate mobile blocked
+        s1_dup = client.post(
+            '/api/auth/signup',
+            json={
+                'ownerName': 'Dup',
+                'shopName': 'Dup Shop',
+                'identifier': mobile,
+                'password': 'secret123',
+                'shopCategory': 'pharmacy',
+                'otpCode': code1,
+            },
+        )
+        assert s1_dup.status_code == 409
+
+        # New shop is isolated (0 products initially)
+        prods1 = client.get('/api/products', headers={'Authorization': f'Bearer {token1}'})
+        assert prods1.status_code == 200
+        assert prods1.json()['total'] == 0
+
+        # 2. Signup via Gmail with OTP
+        otp2 = client.post('/api/auth/otp/request', json={'identifier': gmail, 'purpose': 'signup'})
+        assert otp2.status_code == 200
+        code2 = otp2.json()['devPreviewCode']
+
+        s2 = client.post(
+            '/api/auth/signup',
+            json={
+                'ownerName': 'Meera Joshi',
+                'shopName': 'Joshi Books',
+                'identifier': gmail,
+                'password': 'secret123',
+                'shopCategory': 'books',
+                'otpCode': code2,
+            },
+        )
+        assert s2.status_code == 200
+        token2 = s2.json()['accessToken']
+        assert s2.json()['user']['email'] == gmail
+
+        # Login via Gmail works
+        login_g = client.post(
+            '/api/auth/login',
+            json={'identifier': gmail, 'password': 'secret123'},
+        )
+        assert login_g.status_code == 200
+
+        # 3. Admin adds a Cashier inside Joshi Books
+        staff = client.post(
+            '/api/users',
+            json={
+                'name': 'Raju Cashier',
+                'identifier': f'raju.{uuid.uuid4().hex[:5]}@gmail.com',
+                'password': 'cashier123',
+                'canEditPrice': False,
+            },
+            headers={'Authorization': f'Bearer {token2}'},
+        )
+        assert staff.status_code == 200
+        assert staff.json()['role'] == 'cashier'
+
+        # 4. Media Upload (local inline WebP fallback when Cloudinary unset)
+        monkeypatch.setattr(settings, 'CLOUDINARY_URL', '')
+        monkeypatch.setattr(settings, 'CLOUDINARY_CLOUD_NAME', '')
+        monkeypatch.setattr(settings, 'CLOUDINARY_API_KEY', '')
+        monkeypatch.setattr(settings, 'CLOUDINARY_API_SECRET', '')
+        up = client.post(
+            '/api/media/upload',
+            files={'file': ('item.webp', b'RIFF....WEBP', 'image/webp')},
+            headers={'Authorization': f'Bearer {token2}'},
+        )
+        assert up.status_code == 200
+        assert up.json()['storage'] == 'inline_webp'
+        assert up.json()['url'].startswith('data:image/webp;base64,')
+
+
+def test_supabase_and_cloudinary_url_parsing(monkeypatch):
+    orig_db = settings.DATABASE_URL
+    orig_cld = settings.CLOUDINARY_URL
+    try:
+        settings.DATABASE_URL = 'postgresql://postgres:pw@aws-0-ap-south-1.pooler.supabase.com:6543/postgres'
+        converted = settings.sqlalchemy_database_url
+        assert converted.startswith('postgresql+psycopg://')
+        assert 'sslmode=require' in converted
+        assert settings.is_supabase_db is True
+
+        settings.CLOUDINARY_URL = 'cloudinary://my_key:my_secret@my_cloud'
+        assert settings.resolved_cloudinary() == ('my_cloud', 'my_key', 'my_secret')
+        assert settings.is_cloudinary_configured is True
+    finally:
+        settings.DATABASE_URL = orig_db
+        settings.CLOUDINARY_URL = orig_cld
+
+
+def test_cloudinary_signed_upload(monkeypatch):
+    import httpx
+    from app.services import cloudinary_service
+
+    class FakeResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                'secure_url': 'https://res.cloudinary.com/demo/image/upload/v1/item.webp',
+                'public_id': 'vyaparbill/products/shop-demo/item',
+            }
+
+    captured = {}
+
+    async def fake_post(self, url, data=None, files=None):
+        captured['url'] = url
+        captured['data'] = data
+        return FakeResp()
+
+    monkeypatch.setattr(settings, 'CLOUDINARY_URL', 'cloudinary://key123:secret456@demo_cloud')
+    monkeypatch.setattr(httpx.AsyncClient, 'post', fake_post)
+
+    with TestClient(app) as client:
+        login_res = client.post('/api/auth/login', json={'identifier': 'admin', 'password': 'password'})
+        token = login_res.json()['accessToken']
+
+        res = client.post(
+            '/api/media/upload',
+            files={'file': ('item.webp', b'RIFF....WEBP', 'image/webp')},
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body['storage'] == 'cloudinary'
+        assert body['url'] == 'https://res.cloudinary.com/demo/image/upload/v1/item.webp'
+        assert body['publicId'] == 'vyaparbill/products/shop-demo/item'
+        assert 'demo_cloud' in captured['url']
+        assert captured['data']['api_key'] == 'key123'
+        assert len(captured['data']['signature']) == 40
+        # Verify signature matches SHA-1 helper
+        expected_sig = cloudinary_service._cloudinary_signature(
+            {'folder': captured['data']['folder'], 'timestamp': captured['data']['timestamp']},
+            'secret456',
+        )
+        assert captured['data']['signature'] == expected_sig
+
+
+def test_multi_shop_owner_custom_categories_and_zero_due_cleanup():
+    from datetime import datetime, timedelta, timezone
+    from app.db.models import Bill
+    from app.db.session import SessionLocal
+
+    gmail = f'multi{uuid.uuid4().hex[:6]}@gmail.com'
+    with TestClient(app) as client:
+        # 1. Owner signs up with custom shop type & OTP
+        otp = client.post('/api/auth/otp/request', json={'identifier': gmail, 'purpose': 'signup'})
+        assert otp.status_code == 200
+        s1 = client.post(
+            '/api/auth/signup',
+            json={
+                'ownerName': 'Anil Kumar',
+                'shopName': 'Anil Electronics',
+                'identifier': gmail,
+                'password': 'password123',
+                'shopCategory': 'Mobile Repair & Accessories',
+                'otpCode': otp.json()['devPreviewCode'],
+            },
+        )
+        assert s1.status_code == 200
+        token_shop1 = s1.json()['accessToken']
+        shop1_id = s1.json()['user']['shopId']
+
+        # Create custom category product in Shop 1
+        p1 = client.post(
+            '/api/products',
+            json={
+                'name': 'USB-C Fast Cable',
+                'category': 'Chargers & Cables',
+                'productType': 'Mobile Repair & Accessories',
+                'unit': 'pcs',
+                'sellingPrice': '250.00',
+                'stockQty': 20,
+                'taxPercent': '18',
+            },
+            headers={'Authorization': f'Bearer {token_shop1}'},
+        )
+        assert p1.status_code == 200
+
+        cats = client.get(
+            '/api/products/categories',
+            headers={'Authorization': f'Bearer {token_shop1}'},
+        )
+        assert 'Chargers & Cables' in cats.json()
+
+        # 2. Same owner creates Shop 2 and switches to it
+        s2 = client.post(
+            '/api/shops',
+            json={
+                'shopName': 'Anil Bakery',
+                'shopCategory': 'Bakery & Dairy',
+                'copyFromCurrentShop': True,
+            },
+            headers={'Authorization': f'Bearer {token_shop1}'},
+        )
+        assert s2.status_code == 200
+        token_shop2 = s2.json()['accessToken']
+        shop2_id = s2.json()['user']['shopId']
+        assert shop2_id != shop1_id
+
+        shops_list = client.get('/api/shops', headers={'Authorization': f'Bearer {token_shop2}'})
+        assert len(shops_list.json()) == 2
+
+        # Shop 2 has empty inventory (isolated from Shop 1)
+        p_shop2 = client.get('/api/products', headers={'Authorization': f'Bearer {token_shop2}'})
+        assert p_shop2.json()['total'] == 0
+
+        # Switch back to Shop 1
+        sw = client.post(
+            '/api/auth/switch-shop',
+            json={'shopId': shop1_id},
+            headers={'Authorization': f'Bearer {token_shop2}'},
+        )
+        assert sw.status_code == 200
+        token_back = sw.json()['accessToken']
+        p_back = client.get('/api/products', headers={'Authorization': f'Bearer {token_back}'})
+        assert p_back.json()['total'] == 1
+
+        # 3. Full customer history (Cash + Credit) & zero-due cleanup
+        cash_bill = client.post(
+            '/api/bills',
+            json={
+                'idempotencyKey': f'cash-{uuid.uuid4()}',
+                'items': [
+                    {
+                        'productId': p1.json()['id'],
+                        'name': 'USB-C Fast Cable',
+                        'unit': 'pcs',
+                        'quantity': 1,
+                        'unitPrice': '250.00',
+                        'taxPercent': '18',
+                    }
+                ],
+                'customerName': 'Cash Buyer',
+                'customerMobile': '9811111111',
+                'paymentMethod': 'cash',
+                'cashReceived': '250',
+            },
+            headers={'Authorization': f'Bearer {token_back}'},
+        )
+        assert cash_bill.status_code == 200
+        cash_cust_id = cash_bill.json()['customerId']
+
+        credit_bill = client.post(
+            '/api/bills',
+            json={
+                'idempotencyKey': f'cred-{uuid.uuid4()}',
+                'items': [
+                    {
+                        'productId': p1.json()['id'],
+                        'name': 'USB-C Fast Cable',
+                        'unit': 'pcs',
+                        'quantity': 1,
+                        'unitPrice': '250.00',
+                        'taxPercent': '18',
+                    }
+                ],
+                'customerName': 'Credit Buyer',
+                'customerMobile': '9822222222',
+                'paymentMethod': 'credit',
+                'cashReceived': '0',
+            },
+            headers={'Authorization': f'Bearer {token_back}'},
+        )
+        assert credit_bill.status_code == 200
+        credit_cust_id = credit_bill.json()['customerId']
+
+        # Cash customer still shows full bill history
+        hist_cash = client.get(
+            f'/api/customers/{cash_cust_id}/ledger',
+            headers={'Authorization': f'Bearer {token_back}'},
+        )
+        assert len(hist_cash.json()['bills']) == 1
+
+        # Backdate both bills 45 days and run 30-day zero-due cleanup
+        with SessionLocal() as db:
+            old_dt = datetime.now(timezone.utc) - timedelta(days=45)
+            for bid in (cash_bill.json()['id'], credit_bill.json()['id']):
+                b = db.get(Bill, bid)
+                if b:
+                    b.created_at = old_dt
+            db.commit()
+
+        clean_res = client.post(
+            '/api/customers/cleanup-history',
+            json={'retentionDays': 30},
+            headers={'Authorization': f'Bearer {token_back}'},
+        )
+        assert clean_res.status_code == 200
+        assert clean_res.json()['clearedBills'] == 1
+        assert clean_res.json()['skippedDueCustomers'] == 1
+
+        # Cash customer history cleared, Credit customer untouched, Bill History still has both bills!
+        hist_cash_after = client.get(
+            f'/api/customers/{cash_cust_id}/ledger',
+            headers={'Authorization': f'Bearer {token_back}'},
+        )
+        assert len(hist_cash_after.json()['bills']) == 0
+
+        hist_credit_after = client.get(
+            f'/api/customers/{credit_cust_id}/ledger',
+            headers={'Authorization': f'Bearer {token_back}'},
+        )
+        assert len(hist_credit_after.json()['bills']) == 1
+
+        all_bills = client.get('/api/bills', headers={'Authorization': f'Bearer {token_back}'})
+        assert all_bills.json()['total'] == 2
+
+
+def test_otp_login_password_reset_and_real_gst_invoice():
+    gmail = f'gst{uuid.uuid4().hex[:6]}@gmail.com'
+    with TestClient(app) as client:
+        # Signup without OTP is rejected
+        no_otp = client.post(
+            '/api/auth/signup',
+            json={
+                'ownerName': 'Sita',
+                'shopName': 'Sita Mart',
+                'identifier': gmail,
+                'password': 'password123',
+                'shopCategory': 'General Retail',
+            },
+        )
+        assert no_otp.status_code == 400
+
+        # Request OTP & Signup
+        otp_signup = client.post('/api/auth/otp/request', json={'identifier': gmail, 'purpose': 'signup'})
+        assert otp_signup.status_code == 200
+        s_res = client.post(
+            '/api/auth/signup',
+            json={
+                'ownerName': 'Sita',
+                'shopName': 'Sita Mart',
+                'identifier': gmail,
+                'password': 'password123',
+                'shopCategory': 'General Retail',
+                'otpCode': otp_signup.json()['devPreviewCode'],
+            },
+        )
+        assert s_res.status_code == 200
+
+        # Login with OTP
+        otp_login_req = client.post('/api/auth/otp/request', json={'identifier': gmail, 'purpose': 'login'})
+        assert otp_login_req.status_code == 200
+        login_res = client.post(
+            '/api/auth/otp/login',
+            json={'identifier': gmail, 'otpCode': otp_login_req.json()['devPreviewCode']},
+        )
+        assert login_res.status_code == 200
+        token = login_res.json()['accessToken']
+
+        # Reset Password with OTP
+        otp_reset_req = client.post(
+            '/api/auth/otp/request',
+            json={'identifier': gmail, 'purpose': 'reset_password'},
+        )
+        assert otp_reset_req.status_code == 200
+        reset_res = client.post(
+            '/api/auth/password/reset',
+            json={
+                'identifier': gmail,
+                'otpCode': otp_reset_req.json()['devPreviewCode'],
+                'newPassword': 'newpassword99',
+            },
+        )
+        assert reset_res.status_code == 200
+        pw_login = client.post(
+            '/api/auth/login',
+            json={'identifier': gmail, 'password': 'newpassword99'},
+        )
+        assert pw_login.status_code == 200
+
+        # Configure real GST invoice settings
+        upd_set = client.put(
+            '/api/settings',
+            json={
+                'gstin': '27ABCDE1234F1Z5',
+                'upiId': 'sitamart@okaxis',
+                'invoicePrefix': 'GST-',
+                'showGstBreakdown': True,
+                'showAmountInWords': True,
+                'showHsnOnInvoice': True,
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert upd_set.status_code == 200
+        assert upd_set.json()['invoicePrefix'] == 'GST-'
+        assert upd_set.json()['upiId'] == 'sitamart@okaxis'
+
+        # Create Product with HSN
+        prod = client.post(
+            '/api/products',
+            json={
+                'name': 'Paracetamol 650mg',
+                'hsnCode': '3004',
+                'category': 'Medicines',
+                'productType': 'Pharmacy / Medical',
+                'unit': 'strip',
+                'sellingPrice': '32.00',
+                'costPrice': '20.00',
+                'taxPercent': '12',
+                'stockQty': 50,
+                'minStockAlert': 5,
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert prod.status_code == 200
+        assert prod.json()['hsnCode'] == '3004'
+
+        # Create Bill and verify custom invoicePrefix + HSN
+        bill = client.post(
+            '/api/bills',
+            json={
+                'idempotencyKey': f'gst-bill-{uuid.uuid4()}',
+                'items': [
+                    {
+                        'productId': prod.json()['id'],
+                        'name': prod.json()['name'],
+                        'hsnCode': prod.json()['hsnCode'],
+                        'unit': 'strip',
+                        'quantity': 2,
+                        'unitPrice': '32.00',
+                        'taxPercent': '12',
+                        'discountMode': 'amount',
+                        'discountValue': '0',
+                    }
+                ],
+                'paymentMethod': 'upi',
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert bill.status_code == 200
+        assert bill.json()['billNumber'].startswith('GST-')
+        assert bill.json()['items'][0]['hsnCode'] == '3004'

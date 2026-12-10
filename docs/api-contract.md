@@ -1,0 +1,47 @@
+# FastAPI Backend Contract (`VITE_USE_MOCKS=false`)
+
+All requests go through `src/lib/api/client.ts` with `credentials: 'include'` (for `httpOnly` refresh cookie) and `Authorization: Bearer <in-memory-jwt>`. All data is isolated per `shop_id`.
+
+## Auth
+- `POST /api/auth/signup`
+  - Request: `{ ownerName, shopName, identifier (mobile or Gmail/email), password, shopCategory }`
+  - Response: `{ accessToken, user }` + `Set-Cookie: vyapar_refresh_token=...; HttpOnly; SameSite=Lax`
+- `POST /api/auth/login`
+  - Request: `{ identifier (mobile, Gmail/email, or username), password }`
+  - Response: `{ accessToken, user }` + `Set-Cookie: vyapar_refresh_token=...`
+- `POST /api/auth/refresh` -> `{ accessToken, user }`
+- `POST /api/auth/logout` -> `{ ok: true }`
+
+## Settings, Staff & Integrations
+- `GET /api/settings` -> `ShopSettings`
+- `PUT /api/settings` (Admin only) -> `ShopSettings`
+- `GET /api/users` (Admin only) -> `AuthUser[]` (scoped to `shop_id`)
+- `POST /api/users` (Admin only) -> `AuthUser` (`{ name, identifier, password, canEditPrice }`)
+- `PATCH /api/users/:id` (Admin only) -> `AuthUser`
+- `GET /api/system/integrations` (Admin only) -> `{ databaseEngine, supabaseDbConfigured, cloudinaryConfigured }`
+
+## Media Storage (Cloudinary + Local Fallback)
+- `POST /api/media/upload` (`multipart/form-data`, `file` field)
+  - Compresses on client to WebP `< 200 KB`; backend signs & uploads to Cloudinary when `CLOUDINARY_*` env vars are set, or returns inline WebP data URL locally.
+  - Response: `{ url, publicId, storage, bytes }`
+
+## Products / Inventory
+- `GET /api/products?q=&category=&stockFilter=&page=&pageSize=` -> `PaginatedResponse<Product>` (`costPrice` stripped for `cashier`)
+- `POST /api/products` -> `Product`
+- `PUT /api/products/:id` -> `Product`
+- `DELETE /api/products/:id` (Admin only) -> `{ ok: true }`
+- `POST /api/products/import` -> `{ imported: number }`
+
+## Billing & Held Bills
+- `POST /api/bills` (`Idempotency-Key: <uuid-v4>`) -> `Bill` (`grossProfit` stripped for `cashier`)
+- `GET /api/bills?q=&status=&page=&pageSize=` -> `PaginatedResponse<Bill>`
+- `POST /api/bills/:id/cancel` -> `Bill`
+- `POST /api/bills/:id/return` -> `Bill`
+- `GET /api/held-bills`, `POST /api/held-bills`, `DELETE /api/held-bills/:id`
+
+## Customers, Stock & Dashboard
+- `GET /api/customers?q=&page=&pageSize=` -> `PaginatedResponse<Customer>`
+- `GET /api/customers/:id/ledger` -> `{ entries, bills }`
+- `POST /api/customers/:id/payments` -> `{ customer, entry }`
+- `GET /api/purchases`, `POST /api/purchases` -> `StockPurchase`
+- `GET /api/dashboard` -> `DashboardSummary`

@@ -705,6 +705,7 @@ def test_billing_cannot_exceed_stock_and_saas_category_isolation():
         assert empty_bill.status_code == 400
         assert 'out of stock' in empty_bill.json()['detail']
 
+<<<<<<< HEAD
         # 7. Shop defaultGstPercent & company logoUrl persistence
         upd = client.put(
             '/api/settings',
@@ -721,3 +722,5 @@ def test_billing_cannot_exceed_stock_and_saas_category_isolation():
         assert upd.json()['logoPublicId'] == 'vyaparbill/logo-demo'
 
 
+=======
+>>>>>>> origin/main

@@ -109,6 +109,28 @@ def create_bill(
     total_cost = Decimal('0.00')
     line_models: list[BillLineItem] = []
 
+    # Validate stock availability across all requested lines before billing
+    requested_by_product: dict[str, int] = {}
+    for item in payload.items:
+        if item.quantity <= 0:
+            raise HTTPException(status_code=400, detail=f'Quantity must be at least 1 for {item.name}')
+        if item.productId:
+            requested_by_product[item.productId] = requested_by_product.get(item.productId, 0) + item.quantity
+
+    for prod_id, req_qty in requested_by_product.items():
+        prod_check = db.get(Product, prod_id)
+        if prod_check is not None and prod_check.shop_id == user.active_shop_id:
+            if prod_check.stock_qty <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f'{prod_check.name} is out of stock (0 {prod_check.unit} available)',
+                )
+            if req_qty > prod_check.stock_qty:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f'Insufficient stock for {prod_check.name}: requested {req_qty}, only {prod_check.stock_qty} {prod_check.unit} available',
+                )
+
     for item in payload.items:
         prod = db.get(Product, item.productId) if item.productId else None
         if prod is not None and prod.shop_id != user.active_shop_id:

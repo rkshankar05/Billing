@@ -114,6 +114,9 @@ export function InventoryPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['products'] });
       void queryClient.invalidateQueries({ queryKey: ['products-valuation'] });
+      void queryClient.invalidateQueries({ queryKey: ['billing-inventory-browse'] });
+      void queryClient.invalidateQueries({ queryKey: ['billing-product-search'] });
+      void queryClient.invalidateQueries({ queryKey: ['product-categories'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
@@ -124,6 +127,9 @@ export function InventoryPage() {
       setDeleteTarget(null);
       void queryClient.invalidateQueries({ queryKey: ['products'] });
       void queryClient.invalidateQueries({ queryKey: ['products-valuation'] });
+      void queryClient.invalidateQueries({ queryKey: ['billing-inventory-browse'] });
+      void queryClient.invalidateQueries({ queryKey: ['billing-product-search'] });
+      void queryClient.invalidateQueries({ queryKey: ['product-categories'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
@@ -144,6 +150,9 @@ export function InventoryPage() {
       setStatusMsg(`Imported ${res.imported} products successfully.`);
       void queryClient.invalidateQueries({ queryKey: ['products'] });
       void queryClient.invalidateQueries({ queryKey: ['products-valuation'] });
+      void queryClient.invalidateQueries({ queryKey: ['billing-inventory-browse'] });
+      void queryClient.invalidateQueries({ queryKey: ['billing-product-search'] });
+      void queryClient.invalidateQueries({ queryKey: ['product-categories'] });
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Import failed');
     } finally {

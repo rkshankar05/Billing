@@ -197,11 +197,74 @@ export function NewBillPage() {
 
   const searchItems = searchResult?.items ?? [];
 
+  const inventoryMap = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of inventoryQuickItems) {
+      map.set(p.id, p);
+    }
+    for (const p of searchItems) {
+      if (!map.has(p.id)) map.set(p.id, p);
+    }
+    return map;
+  }, [inventoryQuickItems, searchItems]);
+
+  // Reflect live inventory updates (name, price, GST, HSN, stock) into ongoing cart items
+  useEffect(() => {
+    if (!cartLoaded || inventoryQuickItems.length === 0) return;
+    setCart((prev) => {
+      let changed = false;
+      const nextItems = prev.items.map((it) => {
+        if (!it.productId || it.isQuickItem) return it;
+        const latest = inventoryMap.get(it.productId);
+        if (!latest) return it;
+        const nextPrice = it.priceOverridden ? it.unitPrice : latest.sellingPrice;
+        const nextQty =
+          latest.stockQty > 0 && it.quantity > latest.stockQty ? latest.stockQty : it.quantity;
+        if (
+          it.name !== latest.name ||
+          it.unit !== latest.unit ||
+          it.taxPercent !== latest.taxPercent ||
+          it.hsnCode !== latest.hsnCode ||
+          it.unitPrice !== nextPrice ||
+          it.quantity !== nextQty
+        ) {
+          changed = true;
+          return {
+            ...it,
+            name: latest.name,
+            unit: latest.unit,
+            taxPercent: latest.taxPercent,
+            hsnCode: latest.hsnCode,
+            unitPrice: nextPrice,
+            quantity: nextQty,
+          };
+        }
+        return it;
+      });
+      return changed ? { ...prev, items: nextItems } : prev;
+    });
+  }, [cartLoaded, inventoryQuickItems, inventoryMap]);
+
   const addProductToCart = useCallback((product: Product, focusQty = true) => {
+    if (product.stockQty <= 0) {
+      setSaveError(`${product.name} is out of stock (0 ${product.unit} available).`);
+      return;
+    }
+
     const chosenBatch = product.hasBatches ? selectFefoBatch(product.batches) : undefined;
     let targetLineId = '';
+    let stockBlocked = false;
 
     setCart((prev) => {
+      const totalExistingQty = prev.items
+        .filter((it) => it.productId === product.id)
+        .reduce((sum, it) => sum + it.quantity, 0);
+
+      if (totalExistingQty + 1 > product.stockQty) {
+        stockBlocked = true;
+        return prev;
+      }
+
       const existing = prev.items.find(
         (it) =>
           it.productId === product.id &&
@@ -235,6 +298,14 @@ export function NewBillPage() {
       };
       return { ...prev, items: [...prev.items, newItem] };
     });
+
+    if (stockBlocked) {
+      setSaveError(
+        `Cannot add more ${product.name}: only ${product.stockQty} ${product.unit} available in inventory.`
+      );
+      return;
+    }
+    setSaveError(null);
 
     setSearchTerm('');
     setDropdownOpen(false);
@@ -538,6 +609,8 @@ export function NewBillPage() {
                       taxInclusive,
                     });
                     const isExpired = Boolean(item.expiryDate && item.expiryDate < todayStr);
+                    const invProduct = item.productId ? inventoryMap.get(item.productId) : undefined;
+                    const maxStock = invProduct?.stockQty;
 
                     return (
                       <tr key={item.lineId} className="hover:bg-muted/20">
@@ -545,6 +618,11 @@ export function NewBillPage() {
                           <div className="font-medium">{item.name}</div>
                           <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-xs text-muted-foreground">
                             <span>GST {item.taxPercent}%</span>
+                            {maxStock !== undefined && (
+                              <span className={maxStock <= 0 ? 'text-destructive font-medium' : ''}>
+                                · Stock: {maxStock} {item.unit}
+                              </span>
+                            )}
                             {item.batchNo && (
                               <Badge variant={isExpired ? 'destructive' : 'secondary'}>
                                 Batch {item.batchNo} (Exp {item.expiryDate})
@@ -567,9 +645,24 @@ export function NewBillPage() {
                             }}
                             type="number"
                             min={1}
+                            max={maxStock !== undefined && maxStock > 0 ? maxStock : undefined}
                             value={item.quantity}
                             onChange={(e) => {
-                              const qty = Math.max(1, Number(e.target.value) || 1);
+                              let qty = Math.max(1, Number(e.target.value) || 1);
+                              if (maxStock !== undefined) {
+                                if (maxStock <= 0) {
+                                  setSaveError(`${item.name} is out of stock.`);
+                                  return;
+                                }
+                                if (qty > maxStock) {
+                                  qty = maxStock;
+                                  setSaveError(
+                                    `Only ${maxStock} ${item.unit} of ${item.name} available in inventory.`
+                                  );
+                                } else {
+                                  setSaveError(null);
+                                }
+                              }
                               setCart((prev) => ({
                                 ...prev,
                                 items: prev.items.map((it) =>
@@ -598,7 +691,7 @@ export function NewBillPage() {
                                   ...prev,
                                   items: prev.items.map((it) =>
                                     it.lineId === item.lineId
-                                      ? { ...it, unitPrice: e.target.value }
+                                      ? { ...it, unitPrice: e.target.value, priceOverridden: true }
                                       : it
                                   ),
                                 }))
@@ -734,8 +827,13 @@ export function NewBillPage() {
                     <button
                       key={p.id}
                       type="button"
+                      disabled={p.stockQty <= 0}
                       onClick={() => addProductToCart(p, false)}
-                      className="text-left rounded-lg border border-border bg-card hover:border-primary hover:bg-primary/5 p-2.5 transition-colors cursor-pointer flex flex-col justify-between gap-1.5"
+                      className={`text-left rounded-lg border border-border bg-card p-2.5 transition-colors flex flex-col justify-between gap-1.5 ${
+                        p.stockQty <= 0
+                          ? 'opacity-50 cursor-not-allowed'
+                          : 'hover:border-primary hover:bg-primary/5 cursor-pointer'
+                      }`}
                     >
                       <p className="font-medium text-xs line-clamp-2 leading-snug">{p.name}</p>
                       <div className="flex items-center justify-between gap-1">

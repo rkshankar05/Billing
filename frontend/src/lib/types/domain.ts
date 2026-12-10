@@ -159,6 +159,7 @@ export interface CartItem {
   expiryDate?: string;
   isQuickItem?: boolean;
   saveToInventory?: boolean;
+  priceOverridden?: boolean;
 }
 
 export interface DraftCart {

@@ -381,8 +381,29 @@ export async function handleMockRequest<T>(
   if (method === 'GET' && pathname === '/api/products/categories') {
     const custom = db.settings.customCategories ?? [];
     const prodCats = db.products.map((p) => p.category);
-    const defaults = ['General Retail', 'Medicines', 'Grocery', 'Books', 'Stationery'];
-    return Array.from(new Set([...custom, ...prodCats, ...defaults])) as T;
+    const norm = (db.settings.shopCategory || '').toLowerCase();
+    const starter = norm.includes('pharmacy') || norm.includes('medical')
+      ? ['Medicines', 'General Retail']
+      : norm.includes('grocery') || norm.includes('kirana')
+        ? ['Grocery', 'General Retail']
+        : norm.includes('book')
+          ? ['Books', 'Stationery', 'General Retail']
+          : norm.includes('stationery')
+            ? ['Stationery', 'General Retail']
+            : norm.includes('electronic') || norm.includes('mobile')
+              ? ['Electronics', 'General Retail']
+              : norm.includes('cloth') || norm.includes('apparel')
+                ? ['Clothing', 'General Retail']
+                : norm.includes('hardware') || norm.includes('electrical')
+                  ? ['Hardware', 'General Retail']
+                  : norm.includes('bakery') || norm.includes('dairy')
+                    ? ['Bakery & Dairy', 'General Retail']
+                    : norm.includes('cosmetic') || norm.includes('beauty')
+                      ? ['Cosmetics', 'General Retail']
+                      : db.settings.shopCategory && norm !== 'general retail'
+                        ? [db.settings.shopCategory, 'General Retail']
+                        : ['General Retail'];
+    return Array.from(new Set([...custom, ...prodCats, ...starter])) as T;
   }
 
   if (method === 'POST' && pathname === '/api/customers/cleanup-history') {
@@ -544,6 +565,30 @@ export async function handleMockRequest<T>(
 
     if (payload.paymentMethod === 'credit' && (!payload.customerName.trim() || !payload.customerMobile.trim())) {
       throw new MockApiError(400, 'Customer name and mobile are required for Credit bills');
+    }
+
+    const reqByProd = new Map<string, number>();
+    for (const item of payload.items) {
+      if (item.quantity <= 0) {
+        throw new MockApiError(400, `Quantity must be at least 1 for ${item.name}`);
+      }
+      if (item.productId) {
+        reqByProd.set(item.productId, (reqByProd.get(item.productId) ?? 0) + item.quantity);
+      }
+    }
+    for (const [prodId, reqQty] of reqByProd.entries()) {
+      const p = db.products.find((x) => x.id === prodId);
+      if (p) {
+        if (p.stockQty <= 0) {
+          throw new MockApiError(400, `${p.name} is out of stock (0 ${p.unit} available)`);
+        }
+        if (reqQty > p.stockQty) {
+          throw new MockApiError(
+            400,
+            `Insufficient stock for ${p.name}: requested ${reqQty}, only ${p.stockQty} ${p.unit} available`
+          );
+        }
+      }
     }
 
     const taxInclusive = db.settings.taxInclusive;

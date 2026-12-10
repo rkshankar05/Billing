@@ -13,7 +13,6 @@ import { useTranslation } from '@/i18n';
 import { apiFetch, apiUploadFile } from '@/lib/api/client';
 import { compressImageToWebP } from '@/lib/image/compressToWebP';
 import {
-  POPULAR_CATEGORIES,
   type MediaUploadResponse,
   type Product,
   type Shape3D,
@@ -81,7 +80,8 @@ export function ProductFormModal({
   const [imageInfo, setImageInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const { data: categories = [...POPULAR_CATEGORIES] } = useQuery({
+  const fallbackCat = settings?.shopCategory?.trim() || 'General Retail';
+  const { data: categories = [fallbackCat] } = useQuery({
     queryKey: ['product-categories'],
     queryFn: () => apiFetch<string[]>('/api/products/categories'),
     enabled: open,

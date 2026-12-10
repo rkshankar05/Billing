@@ -15,18 +15,30 @@ from app.services.cloudinary_service import delete_cloudinary_image
 
 router = APIRouter(prefix='/products', tags=['products'])
 
-DEFAULT_CATEGORIES = [
-    'General Retail',
-    'Medicines',
-    'Grocery',
-    'Books',
-    'Stationery',
-    'Electronics',
-    'Clothing',
-    'Hardware',
-    'Bakery & Dairy',
-    'Cosmetics',
-]
+def _starter_categories_for_shop(shop_category: str | None) -> list[str]:
+    norm = (shop_category or '').strip().lower()
+    if 'pharmacy' in norm or 'medical' in norm:
+        return ['Medicines', 'General Retail']
+    if 'grocery' in norm or 'kirana' in norm:
+        return ['Grocery', 'General Retail']
+    if 'book' in norm:
+        return ['Books', 'Stationery', 'General Retail']
+    if 'stationery' in norm:
+        return ['Stationery', 'General Retail']
+    if 'electronic' in norm or 'mobile' in norm:
+        return ['Electronics', 'General Retail']
+    if 'cloth' in norm or 'apparel' in norm:
+        return ['Clothing', 'General Retail']
+    if 'hardware' in norm or 'electrical' in norm:
+        return ['Hardware', 'General Retail']
+    if 'bakery' in norm or 'dairy' in norm:
+        return ['Bakery & Dairy', 'General Retail']
+    if 'cosmetic' in norm or 'beauty' in norm:
+        return ['Cosmetics', 'General Retail']
+    label = (shop_category or '').strip()
+    if label and label.lower() != 'general retail':
+        return [label, 'General Retail']
+    return ['General Retail']
 
 
 def _ensure_custom_category(db: Session, shop_id: str, category: str) -> None:
@@ -42,7 +54,8 @@ def _ensure_custom_category(db: Session, shop_id: str, category: str) -> None:
             existing = []
     except Exception:
         existing = []
-    if cat not in existing and cat not in DEFAULT_CATEGORIES:
+    starter = _starter_categories_for_shop(s.shop_category)
+    if cat not in existing and cat not in starter:
         existing.append(cat)
         s.custom_categories_json = json.dumps(existing)
 
@@ -62,10 +75,11 @@ def list_categories(user: User = Depends(get_current_user), db: Session = Depend
     product_cats = db.scalars(
         select(Product.category).where(Product.shop_id == user.active_shop_id).distinct()
     ).all()
+    starter = _starter_categories_for_shop(s.shop_category if s else None)
 
     merged: list[str] = []
     seen: set[str] = set()
-    for c in [*custom, *product_cats, *DEFAULT_CATEGORIES]:
+    for c in [*custom, *product_cats, *starter]:
         val = c.strip()
         if val and val.lower() not in seen:
             seen.add(val.lower())

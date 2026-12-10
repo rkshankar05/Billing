@@ -16,8 +16,19 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+def _col_names(insp: sa.Inspector, table: str) -> set[str]:
+    return {c['name'] for c in insp.get_columns(table)}
+
+
+def _index_names(insp: sa.Inspector, table: str) -> set[str]:
+    return {idx['name'] for idx in insp.get_indexes(table) if idx.get('name')}
+
+
 def upgrade() -> None:
-    is_pg = op.get_bind().dialect.name == 'postgresql'
+    bind = op.get_bind()
+    insp = sa.inspect(bind)
+    is_pg = bind.dialect.name == 'postgresql'
+
     if is_pg:
         op.alter_column(
             'products',
@@ -34,29 +45,49 @@ def upgrade() -> None:
             existing_nullable=False,
         )
 
-    op.add_column(
-        'shop_settings',
-        sa.Column('custom_categories_json', sa.Text(), nullable=False, server_default='[]'),
-    )
-    op.add_column(
-        'shop_settings',
-        sa.Column('auto_clear_history_days', sa.Integer(), nullable=True),
-    )
-    op.add_column(
-        'shop_settings',
-        sa.Column('last_cleanup_at', sa.DateTime(timezone=True), nullable=True),
-    )
-    op.add_column('shops', sa.Column('owner_id', sa.String(length=64), nullable=True))
-    op.create_index(op.f('ix_shops_owner_id'), 'shops', ['owner_id'], unique=False)
+    shop_settings_cols = _col_names(insp, 'shop_settings')
+    if 'custom_categories_json' not in shop_settings_cols:
+        op.add_column(
+            'shop_settings',
+            sa.Column('custom_categories_json', sa.Text(), nullable=False, server_default='[]'),
+        )
+    if 'auto_clear_history_days' not in shop_settings_cols:
+        op.add_column(
+            'shop_settings',
+            sa.Column('auto_clear_history_days', sa.Integer(), nullable=True),
+        )
+    if 'last_cleanup_at' not in shop_settings_cols:
+        op.add_column(
+            'shop_settings',
+            sa.Column('last_cleanup_at', sa.DateTime(timezone=True), nullable=True),
+        )
+
+    shops_cols = _col_names(insp, 'shops')
+    if 'owner_id' not in shops_cols:
+        op.add_column('shops', sa.Column('owner_id', sa.String(length=64), nullable=True))
+
+    idx_name = op.f('ix_shops_owner_id')
+    if idx_name not in _index_names(insp, 'shops'):
+        op.create_index(idx_name, 'shops', ['owner_id'], unique=False)
 
 
 def downgrade() -> None:
-    op.drop_index(op.f('ix_shops_owner_id'), table_name='shops')
-    op.drop_column('shops', 'owner_id')
-    op.drop_column('shop_settings', 'last_cleanup_at')
-    op.drop_column('shop_settings', 'auto_clear_history_days')
-    op.drop_column('shop_settings', 'custom_categories_json')
-    if op.get_bind().dialect.name == 'postgresql':
+    bind = op.get_bind()
+    insp = sa.inspect(bind)
+    idx_name = op.f('ix_shops_owner_id')
+    if idx_name in _index_names(insp, 'shops'):
+        op.drop_index(idx_name, table_name='shops')
+
+    shops_cols = _col_names(insp, 'shops')
+    if 'owner_id' in shops_cols:
+        op.drop_column('shops', 'owner_id')
+
+    shop_settings_cols = _col_names(insp, 'shop_settings')
+    for col in ('last_cleanup_at', 'auto_clear_history_days', 'custom_categories_json'):
+        if col in shop_settings_cols:
+            op.drop_column('shop_settings', col)
+
+    if bind.dialect.name == 'postgresql':
         op.alter_column(
             'shop_settings',
             'shop_category',

@@ -107,9 +107,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       setAccessToken(res.accessToken);
       setUser(res.user);
+      queryClient.clear();
       await Promise.all([refreshSettings(), refreshShops()]);
     },
-    [refreshSettings, refreshShops]
+    [queryClient, refreshSettings, refreshShops]
   );
 
   const requestOtp = useCallback(async (identifier: string, purpose: OtpPurpose) => {
@@ -131,9 +132,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       setAccessToken(res.accessToken);
       setUser(res.user);
+      queryClient.clear();
       await Promise.all([refreshSettings(), refreshShops()]);
     },
-    [refreshSettings, refreshShops]
+    [queryClient, refreshSettings, refreshShops]
   );
 
   const resetPasswordWithOtp = useCallback(
@@ -158,9 +160,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       setAccessToken(res.accessToken);
       setUser(res.user);
+      queryClient.clear();
       await Promise.all([refreshSettings(), refreshShops()]);
     },
-    [refreshSettings, refreshShops]
+    [queryClient, refreshSettings, refreshShops]
   );
 
   const switchShop = useCallback(

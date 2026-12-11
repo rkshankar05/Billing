@@ -4,7 +4,6 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { ChevronDown, ChevronRight, ImagePlus } from 'lucide-react';
-import { ShopTypeSelector } from '@/components/ShopTypeSelector';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Modal } from '@/components/ui/modal';
@@ -64,7 +63,7 @@ export function ProductFormModal({
   onSave,
 }: ProductFormModalProps) {
   const { t } = useTranslation();
-  const { isAdmin, settings } = useAuth();
+  const { isAdmin, settings, user } = useAuth();
   const queryClient = useQueryClient();
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customCategoryMode, setCustomCategoryMode] = useState(false);
@@ -82,7 +81,7 @@ export function ProductFormModal({
 
   const fallbackCat = settings?.shopCategory?.trim() || 'General Retail';
   const { data: categories = [fallbackCat] } = useQuery({
-    queryKey: ['product-categories'],
+    queryKey: ['product-categories', user?.shopId],
     queryFn: () => apiFetch<string[]>('/api/products/categories'),
     enabled: open,
   });
@@ -346,19 +345,11 @@ export function ProductFormModal({
             </div>
 
             <div className="space-y-1">
-              <label className="text-sm font-medium">Product / Shop Type</label>
-              <ShopTypeSelector
+              <label className="text-sm font-medium">Shop Type</label>
+              <Input
                 value={productType}
-                onChange={(val) => {
-                  setValue('productType', val);
-                  const lower = val.toLowerCase();
-                  if (lower.includes('pharmacy') || lower.includes('bakery') || lower.includes('dairy')) {
-                    setTrackBatches(true);
-                  }
-                  if (lower.includes('book')) {
-                    setTrackBookDetails(true);
-                  }
-                }}
+                readOnly
+                className="bg-muted/50 text-muted-foreground cursor-default"
               />
             </div>
 

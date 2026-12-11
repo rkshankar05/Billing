@@ -1,8 +1,15 @@
 import uuid
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def _offline_otp_preview(monkeypatch):
+    monkeypatch.setattr(settings, 'SMTP_HOST', '')
+    monkeypatch.setattr(settings, 'OTP_ALLOW_DEV_PREVIEW', True)
 
 
 def test_full_billing_flow_and_role_isolation():
@@ -719,3 +726,86 @@ def test_billing_cannot_exceed_stock_and_saas_category_isolation():
         assert upd.json()['defaultGstPercent'] == '18'
         assert upd.json()['logoUrl'].startswith('data:image/webp;base64,')
         assert upd.json()['logoPublicId'] == 'vyaparbill/logo-demo'
+
+
+def test_deployment_otp_never_leaks_and_strict_inventory_isolation(monkeypatch):
+    with TestClient(app) as client:
+        # 1. With OTP_ALLOW_DEV_PREVIEW=False (deployment default) and no SMTP, OTP request must return 503 (never leak OTP)
+        monkeypatch.setattr(settings, 'OTP_ALLOW_DEV_PREVIEW', False)
+        monkeypatch.setattr(settings, 'SMTP_HOST', '')
+        blocked = client.post(
+            '/api/auth/otp/request',
+            json={'identifier': f'deploy-{uuid.uuid4().hex[:6]}@gmail.com', 'purpose': 'signup'},
+        )
+        assert blocked.status_code == 503
+
+        # 2. Re-enable offline dev preview to sign up Shop A & Shop B and verify zero cross-shop inventory leakage
+        monkeypatch.setattr(settings, 'OTP_ALLOW_DEV_PREVIEW', True)
+        email_a = f'shopa-{uuid.uuid4().hex[:6]}@gmail.com'
+        otp_a = client.post('/api/auth/otp/request', json={'identifier': email_a, 'purpose': 'signup'}).json()['devPreviewCode']
+        token_a = client.post(
+            '/api/auth/signup',
+            json={
+                'ownerName': 'Owner A',
+                'shopName': 'Shop A Pharmacy',
+                'identifier': email_a,
+                'password': 'password123',
+                'shopCategory': 'Pharmacy / Medical',
+                'otpCode': otp_a,
+            },
+        ).json()['accessToken']
+
+        prod_a = client.post(
+            '/api/products',
+            json={
+                'name': 'Shop A Exclusive Med',
+                'sellingPrice': '99.00',
+                'stockQty': 10,
+                'unit': 'strip',
+                'category': 'Medicines',
+                'productType': 'Pharmacy / Medical',
+                'taxPercent': '5',
+                'minStockAlert': 2,
+            },
+            headers={'Authorization': f'Bearer {token_a}'},
+        )
+        assert prod_a.status_code == 200
+        pid_a = prod_a.json()['id']
+
+        email_b = f'shopb-{uuid.uuid4().hex[:6]}@gmail.com'
+        otp_b = client.post('/api/auth/otp/request', json={'identifier': email_b, 'purpose': 'signup'}).json()['devPreviewCode']
+        token_b = client.post(
+            '/api/auth/signup',
+            json={
+                'ownerName': 'Owner B',
+                'shopName': 'Shop B Books',
+                'identifier': email_b,
+                'password': 'password123',
+                'shopCategory': 'Books',
+                'otpCode': otp_b,
+            },
+        ).json()['accessToken']
+
+        # Shop B has 0 products — never sees Shop A's or Demo shop's inventory
+        list_b = client.get('/api/products', headers={'Authorization': f'Bearer {token_b}'})
+        assert list_b.status_code == 200
+        assert list_b.json()['total'] == 0
+        assert list_b.json()['items'] == []
+
+        # Shop B cannot modify Shop A's product by ID
+        cross = client.put(
+            f'/api/products/{pid_a}',
+            json={
+                'name': 'Hacked',
+                'sellingPrice': '1.00',
+                'stockQty': 1,
+                'unit': 'pcs',
+                'category': 'Books',
+                'productType': 'Books',
+                'taxPercent': '0',
+                'minStockAlert': 1,
+            },
+            headers={'Authorization': f'Bearer {token_b}'},
+        )
+        assert cross.status_code == 404
+

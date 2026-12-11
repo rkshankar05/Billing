@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     SMTP_PASS: str = ''
     SMTP_FROM: str = ''
     OTP_EXPIRE_MINUTES: int = 10
+    OTP_ALLOW_DEV_PREVIEW: bool = False
 
     # Supabase project metadata
     SUPABASE_URL: str = ''

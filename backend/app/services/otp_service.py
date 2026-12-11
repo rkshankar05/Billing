@@ -59,15 +59,28 @@ def issue_otp(db: Session, identifier: str, purpose: str, email: str | None) -> 
                 'delivery': 'email',
                 'expiresInMinutes': settings.OTP_EXPIRE_MINUTES,
             }
-        except Exception:
-            pass
+        except Exception as exc:
+            db.delete(challenge)
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f'Failed to send OTP email: {exc}',
+            ) from exc
 
-    return {
-        'sent': True,
-        'delivery': 'dev_preview',
-        'devOtp': code,
-        'expiresInMinutes': settings.OTP_EXPIRE_MINUTES,
-    }
+    if settings.OTP_ALLOW_DEV_PREVIEW and not settings.COOKIE_SECURE:
+        return {
+            'sent': True,
+            'delivery': 'dev_preview',
+            'devOtp': code,
+            'expiresInMinutes': settings.OTP_EXPIRE_MINUTES,
+        }
+
+    db.delete(challenge)
+    db.commit()
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail='OTP email delivery is not configured on the server. Set SMTP_* environment variables in deployment.',
+    )
 
 
 def verify_otp_code(db: Session, identifier: str, purpose: str, code: str) -> None:

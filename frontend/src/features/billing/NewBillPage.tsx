@@ -155,7 +155,7 @@ export function NewBillPage() {
   };
 
   const { data: searchResult } = useQuery({
-    queryKey: ['billing-product-search', debouncedSearch],
+    queryKey: ['billing-product-search', user?.shopId, debouncedSearch],
     queryFn: () =>
       apiFetch<PaginatedResponse<Product>>(
         `/api/products?q=${encodeURIComponent(debouncedSearch)}&page=1&pageSize=10`
@@ -172,7 +172,7 @@ export function NewBillPage() {
   const [showInvPicker, setShowInvPicker] = useState(true);
 
   const { data: inventoryBrowse } = useQuery({
-    queryKey: ['billing-inventory-browse', invCategory],
+    queryKey: ['billing-inventory-browse', user?.shopId, invCategory],
     queryFn: () =>
       apiFetch<PaginatedResponse<Product>>(
         `/api/products?category=${encodeURIComponent(invCategory)}&page=1&pageSize=24`

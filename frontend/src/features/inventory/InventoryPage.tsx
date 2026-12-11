@@ -31,7 +31,7 @@ const LazyProduct3DModal = React.lazy(() => import('@/features/viewer3d/Product3
 
 export function InventoryPage() {
   const { t } = useTranslation();
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -58,12 +58,12 @@ export function InventoryPage() {
   }, [searchInput]);
 
   const { data: categoryList = [] } = useQuery({
-    queryKey: ['product-categories'],
+    queryKey: ['product-categories', user?.shopId],
     queryFn: () => apiFetch<string[]>('/api/products/categories'),
   });
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['products', debouncedQ, categoryFilter, stockFilter, page],
+    queryKey: ['products', user?.shopId, debouncedQ, categoryFilter, stockFilter, page],
     queryFn: () =>
       apiFetch<PaginatedResponse<Product>>(
         `/api/products?q=${encodeURIComponent(debouncedQ)}&category=${encodeURIComponent(categoryFilter)}&stockFilter=${stockFilter}&page=${page}&pageSize=12`
@@ -71,7 +71,7 @@ export function InventoryPage() {
   });
 
   const { data: allProductsForVal } = useQuery({
-    queryKey: ['products-valuation'],
+    queryKey: ['products-valuation', user?.shopId],
     enabled: isAdmin,
     queryFn: () => apiFetch<PaginatedResponse<Product>>('/api/products?page=1&pageSize=200'),
   });

@@ -299,11 +299,11 @@ export function LoginPage() {
               <div className="mb-4 rounded-lg bg-primary/10 border border-primary/30 px-3 py-2.5 text-xs space-y-1">
                 <div className="flex items-center gap-1.5 font-semibold text-primary">
                   <MailCheck className="h-4 w-4" />
-                  OTP sent to {otpInfo.maskedTarget} ({otpInfo.channel})
+                  OTP sent to {otpInfo.maskedTarget} ({otpInfo.channel}). Check your inbox.
                 </div>
-                {otpInfo.devPreviewCode && (
+                {USE_MOCKS && otpInfo.devPreviewCode && (
                   <p className="text-foreground">
-                    Instant Dev OTP:{' '}
+                    Offline Mock OTP:{' '}
                     <code className="font-mono font-bold text-sm px-1.5 py-0.5 rounded bg-background border border-border">
                       {otpInfo.devPreviewCode}
                     </code>

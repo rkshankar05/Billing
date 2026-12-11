@@ -1,8 +1,8 @@
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -27,6 +27,7 @@ def _to_out(p: StockPurchase, is_admin: bool) -> StockPurchaseOut:
                 productName=i.product_name,
                 quantity=i.quantity,
                 costPrice=f'{i.cost_price:.2f}' if is_admin and i.cost_price is not None else None,
+                sellingPrice=None,
                 batchNo=i.batch_no,
                 expiryDate=i.expiry_date,
             )
@@ -58,11 +59,36 @@ def create_purchase(
 
     for it in payload.items:
         prod = db.get(Product, it.productId)
-        cost_dec = Decimal(it.costPrice) if (is_admin and it.costPrice) else None
+        cost_dec: Decimal | None = None
+        if is_admin and it.costPrice is not None and it.costPrice.strip():
+            try:
+                cost_dec = Decimal(it.costPrice.strip())
+                if cost_dec < 0:
+                    raise ValueError('negative')
+            except (InvalidOperation, ValueError):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f'Invalid cost price "{it.costPrice}" for {it.productName}',
+                )
+
+        sell_dec: Decimal | None = None
+        if is_admin and it.sellingPrice is not None and it.sellingPrice.strip():
+            try:
+                sell_dec = Decimal(it.sellingPrice.strip())
+                if sell_dec < 0:
+                    raise ValueError('negative')
+            except (InvalidOperation, ValueError):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f'Invalid selling price "{it.sellingPrice}" for {it.productName}',
+                )
+
         if prod and prod.shop_id == user.active_shop_id:
             prod.stock_qty += it.quantity
             if cost_dec is not None:
                 prod.cost_price = cost_dec.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            if sell_dec is not None and sell_dec > 0:
+                prod.selling_price = sell_dec.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
             if it.batchNo and it.expiryDate:
                 prod.has_batches = True
                 prod.batches.append(

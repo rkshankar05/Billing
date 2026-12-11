@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import {
@@ -8,6 +8,7 @@ import {
   Edit2,
   Grid,
   List,
+  Pencil,
   Plus,
   Search,
   Tag,
@@ -20,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
+import { Modal } from '@/components/ui/modal';
 import { useAuth } from '@/features/auth/AuthContext';
 import { PricingCalculator } from '@/features/pricing/PricingCalculator';
 import { useTranslation } from '@/i18n';
@@ -28,10 +30,12 @@ import { calcMarginPct, d, formatINR, round2 } from '@/lib/money';
 import type {
   CategoryCreateResponse,
   CategoryDeleteResponse,
+  CategoryUpdateResponse,
   PaginatedResponse,
   Product,
 } from '@/lib/types/domain';
-import { exportProductsCsv, exportProductsExcel, parseImportFile } from './csvExcel';
+import { exportProductsCsv, exportProductsExcel } from './csvExcel';
+import { ImportInventoryModal } from './ImportInventoryModal';
 import { ProductFormModal } from './ProductFormModal';
 
 const LazyProduct3DModal = React.lazy(() => import('@/features/viewer3d/Product3DModal'));
@@ -40,7 +44,6 @@ export function InventoryPage() {
   const { t } = useTranslation();
   const { isAdmin, user, refreshSettings } = useAuth();
   const queryClient = useQueryClient();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
@@ -58,6 +61,10 @@ export function InventoryPage() {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [categoryError, setCategoryError] = useState<string | null>(null);
   const [deleteCategoryTarget, setDeleteCategoryTarget] = useState<string | null>(null);
+  const [editCategoryTarget, setEditCategoryTarget] = useState<string | null>(null);
+  const [editCategoryName, setEditCategoryName] = useState('');
+  const [editCategoryType, setEditCategoryType] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -193,31 +200,33 @@ export function InventoryPage() {
     },
   });
 
-  const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const products = await parseImportFile(file);
-      if (products.length === 0) {
-        setStatusMsg('No valid product rows found in file.');
-        return;
+  const updateCategoryMutation = useMutation({
+    mutationFn: (payload: { oldName: string; newName: string; productType?: string }) =>
+      apiFetch<CategoryUpdateResponse>('/api/products/categories', {
+        method: 'PUT',
+        body: payload,
+      }),
+    onSuccess: async (res) => {
+      setEditCategoryTarget(null);
+      setCategoryError(null);
+      if (categoryFilter.toLowerCase() === res.oldName.toLowerCase()) {
+        setCategoryFilter(res.newName);
+        setPage(1);
       }
-      const res = await apiFetch<{ imported: number }>('/api/products/import', {
-        method: 'POST',
-        body: { products },
-      });
-      setStatusMsg(`Imported ${res.imported} products successfully.`);
+      setStatusMsg(
+        `Updated category "${res.oldName}" -> "${res.newName}" (${res.updatedProducts} product(s) updated).`
+      );
+      void queryClient.invalidateQueries({ queryKey: ['product-categories'] });
       void queryClient.invalidateQueries({ queryKey: ['products'] });
       void queryClient.invalidateQueries({ queryKey: ['products-valuation'] });
       void queryClient.invalidateQueries({ queryKey: ['billing-inventory-browse'] });
       void queryClient.invalidateQueries({ queryKey: ['billing-product-search'] });
-      void queryClient.invalidateQueries({ queryKey: ['product-categories'] });
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Import failed');
-    } finally {
-      e.target.value = '';
-    }
-  };
+      await refreshSettings();
+    },
+    onError: (err) => {
+      setCategoryError(err instanceof Error ? err.message : 'Failed to update category');
+    },
+  });
 
   const items = data?.items ?? [];
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / 12));
@@ -239,17 +248,10 @@ export function InventoryPage() {
             <Calculator className="h-4 w-4" />
             {t('inventory.pricingCalc')}
           </Button>
-          <Button variant="outline" onClick={() => fileInputRef.current?.click()}>
+          <Button variant="outline" onClick={() => setImportOpen(true)}>
             <Upload className="h-4 w-4" />
             {t('inventory.importCsvExcel')}
           </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,.xlsx,.xls"
-            onChange={handleImport}
-            className="hidden"
-          />
           <Button
             variant="outline"
             onClick={() => exportProductsCsv(items, isAdmin)}
@@ -432,19 +434,39 @@ export function InventoryPage() {
                     {cat}
                   </button>
                   {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => setDeleteCategoryTarget(cat)}
-                      className={`pr-2 pl-0.5 py-1 cursor-pointer ${
-                        active
-                          ? 'text-primary-foreground/80 hover:text-primary-foreground'
-                          : 'text-muted-foreground hover:text-destructive'
-                      }`}
-                      title={`Delete category ${cat}`}
-                      aria-label={`Delete category ${cat}`}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditCategoryTarget(cat);
+                          setEditCategoryName(cat);
+                          setEditCategoryType('');
+                          setCategoryError(null);
+                        }}
+                        className={`px-1 py-1 cursor-pointer ${
+                          active
+                            ? 'text-primary-foreground/80 hover:text-primary-foreground'
+                            : 'text-muted-foreground hover:text-primary'
+                        }`}
+                        title={`Edit category ${cat}`}
+                        aria-label={`Edit category ${cat}`}
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteCategoryTarget(cat)}
+                        className={`pr-2 pl-0.5 py-1 cursor-pointer ${
+                          active
+                            ? 'text-primary-foreground/80 hover:text-primary-foreground'
+                            : 'text-muted-foreground hover:text-destructive'
+                        }`}
+                        title={`Delete category ${cat}`}
+                        aria-label={`Delete category ${cat}`}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </>
                   )}
                 </div>
               );
@@ -706,6 +728,89 @@ export function InventoryPage() {
         description={`Delete category "${deleteCategoryTarget}"? Any products in this category will remain in inventory with no category assigned.`}
         confirmLabel="Delete Category"
         loading={deleteCategoryMutation.isPending}
+      />
+
+      <Modal
+        open={Boolean(editCategoryTarget)}
+        onClose={() => {
+          if (!updateCategoryMutation.isPending) setEditCategoryTarget(null);
+        }}
+        title={`Edit Category "${editCategoryTarget ?? ''}"`}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!editCategoryTarget || !editCategoryName.trim()) return;
+            updateCategoryMutation.mutate({
+              oldName: editCategoryTarget,
+              newName: editCategoryName.trim(),
+              productType: editCategoryType || undefined,
+            });
+          }}
+          className="space-y-4"
+        >
+          <div className="space-y-1">
+            <label className="text-sm font-medium">Category Name</label>
+            <Input
+              value={editCategoryName}
+              onChange={(e) => setEditCategoryName(e.target.value)}
+              placeholder="Enter new category name"
+              required
+            />
+            <p className="text-xs text-muted-foreground">
+              All products currently under "{editCategoryTarget}" will be moved to this name.
+            </p>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-sm font-medium">Item Type for Products in Category</label>
+            <select
+              value={editCategoryType}
+              onChange={(e) => setEditCategoryType(e.target.value)}
+              className="h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
+            >
+              <option value="">Keep existing item types</option>
+              <option value="general_retail">General Retail</option>
+              <option value="grocery">Grocery</option>
+              <option value="pharmacy">Pharmacy / Medicines</option>
+              <option value="books">Books</option>
+              <option value="stationery">Stationery</option>
+            </select>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-border">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setEditCategoryTarget(null)}
+              disabled={updateCategoryMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={!editCategoryName.trim() || updateCategoryMutation.isPending}
+            >
+              {updateCategoryMutation.isPending ? 'Saving...' : 'Save Changes'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <ImportInventoryModal
+        open={importOpen}
+        isAdmin={isAdmin}
+        onClose={() => setImportOpen(false)}
+        onImported={async (summary) => {
+          setStatusMsg(summary);
+          void queryClient.invalidateQueries({ queryKey: ['products'] });
+          void queryClient.invalidateQueries({ queryKey: ['products-valuation'] });
+          void queryClient.invalidateQueries({ queryKey: ['billing-inventory-browse'] });
+          void queryClient.invalidateQueries({ queryKey: ['billing-product-search'] });
+          void queryClient.invalidateQueries({ queryKey: ['product-categories'] });
+          void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+          await refreshSettings();
+        }}
       />
 
       {viewerProduct && (

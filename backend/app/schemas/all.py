@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
@@ -222,6 +222,19 @@ class CategoryDeleteOut(BaseModel):
     categories: list[str]
 
 
+class CategoryUpdateIn(BaseModel):
+    oldName: str = Field(min_length=1, max_length=80)
+    newName: str = Field(min_length=1, max_length=80)
+    productType: str | None = None
+
+
+class CategoryUpdateOut(BaseModel):
+    oldName: str
+    newName: str
+    updatedProducts: int
+    categories: list[str]
+
+
 class ClearShopDataIn(BaseModel):
     confirmText: str
     includeStaff: bool = False
@@ -265,6 +278,7 @@ class ProductIn(BaseModel):
 
 class ProductImportIn(BaseModel):
     products: list[ProductIn]
+    mode: Literal['create', 'upsert'] = 'create'
 
 
 class BillItemIn(BaseModel):
@@ -385,6 +399,7 @@ class StockPurchaseItemIn(BaseModel):
     productName: str
     quantity: int = Field(ge=1)
     costPrice: str | None = None
+    sellingPrice: str | None = None
     batchNo: str | None = None
     expiryDate: str | None = None
 
@@ -400,6 +415,7 @@ class StockPurchaseItemOut(BaseModel):
     productName: str
     quantity: int
     costPrice: str | None = None
+    sellingPrice: str | None = None
     batchNo: str | None = None
     expiryDate: str | None = None
 

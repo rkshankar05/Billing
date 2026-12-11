@@ -191,4 +191,25 @@ describe('Shop-only categories, CRUD, and clear DB data', () => {
     expect((await apiFetch<PaginatedResponse<Product>>('/api/products')).total).toBe(0);
     expect(await apiFetch<string[]>('/api/products/categories')).toEqual([]);
   });
+
+  it('renames a category and cascades category + productType updates to items in InventoryPage', async () => {
+    await apiFetch('/api/auth/login', {
+      method: 'POST',
+      body: { username: 'admin', password: 'password' },
+    });
+
+    renderWithProviders(<InventoryPage />);
+
+    const editBtn = await screen.findByLabelText('Edit category Medicines');
+    fireEvent.click(editBtn);
+
+    const input = await screen.findByPlaceholderText('Enter new category name');
+    fireEvent.change(input, { target: { value: 'Healthcare' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Updated category "Medicines" -> "Healthcare"/i)).toBeInTheDocument();
+    });
+    expect(await apiFetch<string[]>('/api/products/categories')).toContain('Healthcare');
+  });
 });

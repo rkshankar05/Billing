@@ -52,6 +52,20 @@ export interface CategoryDeleteResponse {
   categories: string[];
 }
 
+export interface CategoryUpdateResponse {
+  oldName: string;
+  newName: string;
+  updatedProducts: number;
+  categories: string[];
+}
+
+export interface ProductImportResponse {
+  imported: number;
+  updated?: number;
+  skipped?: number;
+  errors?: string[];
+}
+
 export interface ClearShopDataResult {
   clearedProducts: number;
   clearedBills: number;
@@ -282,6 +296,7 @@ export interface StockPurchase {
     productName: string;
     quantity: number;
     costPrice?: string;
+    sellingPrice?: string;
     batchNo?: string;
     expiryDate?: string;
   }[];

@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import secrets
 import smtplib
+import socket
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
@@ -17,6 +18,17 @@ def _hash_otp(code: str, salt: str) -> str:
     return hashlib.sha256(f'{salt}:{code}'.encode('utf-8')).hexdigest()
 
 
+def _resolve_ipv4_host(host: str, port: int) -> str:
+    """Prefer IPv4 resolution to avoid Errno 101 in containers without IPv6 routing."""
+    try:
+        ipv4_info = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+        if ipv4_info:
+            return str(ipv4_info[0][4][0])
+    except OSError:
+        pass
+    return host
+
+
 def _send_email_otp(recipient_email: str, code: str, purpose: str) -> None:
     msg = EmailMessage()
     msg['Subject'] = f'VyaparBill Verification Code: {code}'
@@ -26,7 +38,20 @@ def _send_email_otp(recipient_email: str, code: str, purpose: str) -> None:
         f'Your VyaparBill 6-digit OTP for {purpose} is: {code}\n\n'
         f'This code expires in {settings.OTP_EXPIRE_MINUTES} minutes. Do not share it with anyone.'
     )
-    with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
+
+    host = settings.SMTP_HOST.strip()
+    port = settings.SMTP_PORT
+    connect_host = _resolve_ipv4_host(host, port)
+
+    if port == 465:
+        with smtplib.SMTP_SSL(connect_host, port, timeout=15) as server:
+            server._host = host  # preserve original hostname for TLS SNI / cert check
+            server.login(settings.SMTP_USER, settings.SMTP_PASS)
+            server.send_message(msg)
+        return
+
+    with smtplib.SMTP(connect_host, port, timeout=15) as server:
+        server._host = host  # preserve original hostname for TLS SNI / cert check
         server.starttls()
         server.login(settings.SMTP_USER, settings.SMTP_PASS)
         server.send_message(msg)

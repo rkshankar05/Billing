@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     COOKIE_SECURE: bool = False
     CORS_ORIGINS: str = 'http://localhost:5173'
 
-    # Free Email OTP via SMTP (e.g., Gmail App Password); falls back to dev preview if unset
+    # Email OTP via SMTP (e.g., Gmail App Password); falls back to dev preview if unset
     SMTP_HOST: str = ''
     SMTP_PORT: int = 587
     SMTP_USER: str = ''

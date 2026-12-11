@@ -489,6 +489,52 @@ export async function handleMockRequest<T>(
     return { deleted: matched, clearedProducts, categories: remaining } as T;
   }
 
+  if (method === 'PUT' && pathname === '/api/products/categories') {
+    if (user.role !== 'admin') throw new MockApiError(403, 'Admin access required');
+    const { oldName = '', newName = '', productType } = (body ?? {}) as {
+      oldName?: string;
+      newName?: string;
+      productType?: string;
+    };
+    const oldClean = oldName.trim();
+    const newClean = newName.trim();
+    if (!oldClean || !newClean) {
+      throw new MockApiError(400, 'Both old and new category names are required');
+    }
+    const existing = db.settings.customCategories ?? [];
+    const matchedIdx = existing.findIndex((c) => c.toLowerCase() === oldClean.toLowerCase());
+    if (matchedIdx === -1) throw new MockApiError(404, 'Category not found');
+    const matchedOld = existing[matchedIdx]!;
+    if (existing.some((c, idx) => idx !== matchedIdx && c.toLowerCase() === newClean.toLowerCase())) {
+      throw new MockApiError(409, `Category "${newClean}" already exists`);
+    }
+    const next = [...existing];
+    next[matchedIdx] = newClean;
+    db.settings.customCategories = next;
+
+    const cleanType = productType?.trim();
+    let updatedProducts = 0;
+    db.products = db.products.map((p) => {
+      if (p.category.toLowerCase() === matchedOld.toLowerCase()) {
+        updatedProducts += 1;
+        return {
+          ...p,
+          category: newClean,
+          ...(cleanType ? { productType: cleanType as Product['productType'] } : {}),
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      return p;
+    });
+    await saveDb(db);
+    return {
+      oldName: matchedOld,
+      newName: newClean,
+      updatedProducts,
+      categories: next,
+    } as T;
+  }
+
   if (method === 'POST' && pathname === '/api/customers/cleanup-history') {
     if (user.role !== 'admin') throw new MockApiError(403, 'Admin access required');
     const { retentionDays = 90 } = (body ?? {}) as { retentionDays?: number };
@@ -605,8 +651,12 @@ export async function handleMockRequest<T>(
   }
 
   if (method === 'POST' && pathname === '/api/products/import') {
-    const rows = (body as { products: Omit<Product, 'id' | 'updatedAt'>[] }).products ?? [];
+    const { products: rows = [], mode = 'create' } = (body as {
+      products?: Omit<Product, 'id' | 'updatedAt'>[];
+      mode?: 'create' | 'upsert';
+    }) ?? {};
     let added = 0;
+    let updated = 0;
     for (const row of rows) {
       const cat = row.category.trim();
       if (cat) {
@@ -615,16 +665,35 @@ export async function handleMockRequest<T>(
           db.settings.customCategories = [...cats, cat];
         }
       }
-      db.products.unshift({
-        ...row,
-        category: cat,
-        id: `p-${generateUuid().slice(0, 8)}`,
-        updatedAt: new Date().toISOString(),
-      });
-      added++;
+      let existing: Product | undefined;
+      if (mode === 'upsert') {
+        if (row.barcode?.trim()) {
+          existing = db.products.find((p) => p.barcode === row.barcode?.trim());
+        }
+        if (!existing) {
+          existing = db.products.find((p) => p.name.toLowerCase() === row.name.trim().toLowerCase());
+        }
+      }
+      if (existing) {
+        existing.stockQty = Math.max(0, existing.stockQty + Math.max(0, row.stockQty));
+        if (Number(row.sellingPrice) > 0) existing.sellingPrice = row.sellingPrice;
+        if (user.role === 'admin' && row.costPrice) existing.costPrice = row.costPrice;
+        if (cat) existing.category = cat;
+        if (row.hsnCode) existing.hsnCode = row.hsnCode;
+        existing.updatedAt = new Date().toISOString();
+        updated++;
+      } else {
+        db.products.unshift({
+          ...row,
+          category: cat,
+          id: `p-${generateUuid().slice(0, 8)}`,
+          updatedAt: new Date().toISOString(),
+        });
+        added++;
+      }
     }
     await saveDb(db);
-    return { imported: added } as T;
+    return { imported: added, updated, skipped: 0, errors: [] } as T;
   }
 
   // --- HELD BILLS ---
@@ -1024,6 +1093,9 @@ export async function handleMockRequest<T>(
         prod.stockQty += item.quantity;
         if (user.role === 'admin' && item.costPrice) {
           prod.costPrice = round2(d(item.costPrice));
+        }
+        if (user.role === 'admin' && item.sellingPrice && Number(item.sellingPrice) > 0) {
+          prod.sellingPrice = round2(d(item.sellingPrice));
         }
         if (item.batchNo && item.expiryDate) {
           prod.hasBatches = true;

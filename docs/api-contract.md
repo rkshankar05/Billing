@@ -29,12 +29,13 @@ All requests go through `src/lib/api/client.ts` with `credentials: 'include'` (f
 ## Products / Inventory
 - `GET /api/products/categories` -> `string[]` (active shop's own created categories only)
 - `POST /api/products/categories` -> Request: `{ name }` -> `{ category, categories }`
+- `PUT /api/products/categories` (Admin only) -> Request: `{ oldName, newName, productType? }` -> `{ oldName, newName, updatedProducts, categories }` (renames category and cascades `category` + optional `productType` to matching products)
 - `DELETE /api/products/categories?name=...` (Admin only) -> `{ deleted, clearedProducts, categories }`
 - `GET /api/products?q=&category=&stockFilter=&page=&pageSize=` -> `PaginatedResponse<Product>` (`costPrice` stripped for `cashier`)
 - `POST /api/products` -> `Product`
 - `PUT /api/products/:id` -> `Product`
 - `DELETE /api/products/:id` (Admin only) -> `{ ok: true }`
-- `POST /api/products/import` -> `{ imported: number }`
+- `POST /api/products/import` -> Request: `{ products: ProductIn[], mode?: "create" | "upsert" }` -> `{ imported, updated, skipped, errors }`
 
 ## Billing & Held Bills
 - `POST /api/bills` (`Idempotency-Key: <uuid-v4>`) -> `Bill` (`grossProfit` stripped for `cashier`)

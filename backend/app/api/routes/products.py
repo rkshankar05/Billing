@@ -1,7 +1,7 @@
 import json
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
@@ -14,6 +14,8 @@ from app.schemas.all import (
     CategoryCreateOut,
     CategoryDeleteOut,
     CategoryIn,
+    CategoryUpdateIn,
+    CategoryUpdateOut,
     ProductImportIn,
     ProductIn,
     ProductOut,
@@ -121,6 +123,63 @@ def delete_category(
         deleted=matched,
         clearedProducts=len(products),
         categories=remaining,
+    )
+
+
+@router.put('/categories', response_model=CategoryUpdateOut)
+def update_category(
+    payload: CategoryUpdateIn,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    old_name = payload.oldName.strip()
+    new_name = payload.newName.strip()
+    if not old_name or not new_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail='Both old and new category names are required',
+        )
+
+    s = db.get(ShopSettings, admin.active_shop_id)
+    if not s:
+        raise HTTPException(status_code=404, detail='Shop settings not found')
+
+    existing = _parse_categories(s.custom_categories_json)
+    matched_idx = next((i for i, c in enumerate(existing) if c.lower() == old_name.lower()), None)
+    if matched_idx is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Category not found')
+
+    matched_old = existing[matched_idx]
+    if any(i != matched_idx and c.lower() == new_name.lower() for i, c in enumerate(existing)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f'Category "{new_name}" already exists',
+        )
+
+    updated_categories = list(existing)
+    updated_categories[matched_idx] = new_name
+    s.custom_categories_json = json.dumps(updated_categories)
+
+    products = db.scalars(
+        select(Product).where(
+            Product.shop_id == admin.active_shop_id,
+            func.lower(Product.category) == matched_old.lower(),
+        )
+    ).all()
+    now = datetime.now(timezone.utc)
+    new_type = payload.productType.strip() if payload.productType and payload.productType.strip() else None
+    for p in products:
+        p.category = new_name
+        if new_type is not None:
+            p.product_type = new_type
+        p.updated_at = now
+
+    db.commit()
+    return CategoryUpdateOut(
+        oldName=matched_old,
+        newName=new_name,
+        updatedProducts=len(products),
+        categories=updated_categories,
     )
 
 
@@ -292,6 +351,16 @@ async def delete_product(
     return {'ok': True}
 
 
+def _safe_decimal(raw: str | None, default: Decimal | None = None) -> Decimal | None:
+    if raw is None or not str(raw).strip():
+        return default
+    cleaned = str(raw).strip().replace('₹', '').replace(',', '').replace('%', '').strip()
+    try:
+        return Decimal(cleaned)
+    except (InvalidOperation, ValueError):
+        return None
+
+
 @router.post('/import')
 def import_products(
     payload: ProductImportIn,
@@ -300,29 +369,108 @@ def import_products(
 ):
     is_admin = user.role == 'admin'
     added = 0
-    for row in payload.products:
+    updated = 0
+    skipped = 0
+    errors: list[str] = []
+    now = datetime.now(timezone.utc)
+
+    for idx, row in enumerate(payload.products, start=1):
+        name = row.name.strip()
+        if not name:
+            skipped += 1
+            errors.append(f'Row {idx}: Product name is required')
+            continue
+
+        selling_dec = _safe_decimal(row.sellingPrice, Decimal('0'))
+        if selling_dec is None or selling_dec < 0:
+            skipped += 1
+            errors.append(f'Row {idx} ({name}): Invalid selling price "{row.sellingPrice}"')
+            continue
+
+        cost_dec: Decimal | None = None
+        if is_admin and row.costPrice is not None and str(row.costPrice).strip():
+            cost_dec = _safe_decimal(row.costPrice)
+            if cost_dec is None or cost_dec < 0:
+                skipped += 1
+                errors.append(f'Row {idx} ({name}): Invalid cost price "{row.costPrice}"')
+                continue
+
+        tax_dec = _safe_decimal(row.taxPercent, Decimal('0'))
+        if tax_dec is None or tax_dec < 0:
+            skipped += 1
+            errors.append(f'Row {idx} ({name}): Invalid tax percent "{row.taxPercent}"')
+            continue
+
         cat = row.category.strip()
         if cat:
             _ensure_custom_category(db, user.active_shop_id, cat)
+
+        barcode_clean = row.barcode.strip() if row.barcode and row.barcode.strip() else None
+        hsn_clean = row.hsnCode.strip() if row.hsnCode and row.hsnCode.strip() else None
+        existing: Product | None = None
+
+        if payload.mode == 'upsert':
+            if barcode_clean:
+                existing = db.scalar(
+                    select(Product).where(
+                        Product.shop_id == user.active_shop_id,
+                        Product.barcode == barcode_clean,
+                    )
+                )
+            if existing is None:
+                existing = db.scalar(
+                    select(Product).where(
+                        Product.shop_id == user.active_shop_id,
+                        func.lower(Product.name) == name.lower(),
+                    )
+                )
+
+        if existing is not None:
+            existing.stock_qty = max(0, existing.stock_qty + max(0, row.stockQty))
+            if selling_dec > 0:
+                existing.selling_price = selling_dec
+            if is_admin and cost_dec is not None:
+                existing.cost_price = cost_dec
+            if tax_dec > 0:
+                existing.tax_percent = tax_dec
+            if cat:
+                existing.category = cat
+            if hsn_clean:
+                existing.hsn_code = hsn_clean
+            if barcode_clean and not existing.barcode:
+                existing.barcode = barcode_clean
+            existing.updated_at = now
+            updated += 1
+            continue
+
         p = Product(
             id=f'p-{uuid.uuid4().hex[:8]}',
             shop_id=user.active_shop_id,
-            name=row.name.strip(),
-            barcode=row.barcode,
+            name=name,
+            barcode=barcode_clean,
+            hsn_code=hsn_clean,
             category=cat,
-            product_type=row.productType,
-            unit=row.unit,
-            selling_price=Decimal(row.sellingPrice or '0'),
-            cost_price=Decimal(row.costPrice) if is_admin and row.costPrice else None,
-            tax_percent=Decimal(row.taxPercent or '0'),
-            stock_qty=row.stockQty,
-            min_stock_alert=row.minStockAlert,
-            isbn=row.isbn,
-            author=row.author,
-            publisher=row.publisher,
-            updated_at=datetime.now(timezone.utc),
+            product_type=row.productType.strip() or 'general_retail',
+            unit=row.unit.strip() or 'pcs',
+            selling_price=selling_dec,
+            cost_price=cost_dec if is_admin else None,
+            tax_percent=tax_dec,
+            stock_qty=max(0, row.stockQty),
+            min_stock_alert=max(0, row.minStockAlert),
+            description=row.description.strip() if row.description and row.description.strip() else None,
+            manufacturer=row.manufacturer.strip() if row.manufacturer and row.manufacturer.strip() else None,
+            isbn=row.isbn.strip() if row.isbn and row.isbn.strip() else None,
+            author=row.author.strip() if row.author and row.author.strip() else None,
+            publisher=row.publisher.strip() if row.publisher and row.publisher.strip() else None,
+            updated_at=now,
         )
         db.add(p)
         added += 1
+
     db.commit()
-    return {'imported': added}
+    return {
+        'imported': added,
+        'updated': updated,
+        'skipped': skipped,
+        'errors': errors,
+    }

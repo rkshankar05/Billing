@@ -1093,3 +1093,229 @@ def test_category_crud_isolation_and_clear_shop_db_data():
         assert len(client.get('/api/users', headers={'Authorization': f'Bearer {token_a}'}).json()) == 1
         assert client.get('/api/auth/me', headers={'Authorization': f'Bearer {token_a}'}).status_code == 200
 
+
+def test_category_rename_type_cascade_csv_import_and_purchase_validation(monkeypatch):
+    import re
+    from app.core.config import settings
+    from app.services import otp_service
+
+    # 1. Verify SMTP-only OTP delivery (STARTTLS port 587 & SSL port 465) + end-to-end OTP verification
+    sent_messages: list[dict[str, object]] = []
+
+    class FakeSMTP:
+        def __init__(self, host: str, port: int, timeout: int = 15):
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+            self.tls_started = False
+            self.logged_in = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def starttls(self):
+            self.tls_started = True
+
+        def login(self, user: str, password: str):
+            assert user == 'shop@gmail.com'
+            assert password == 'app-pass-16chars'
+            self.logged_in = True
+
+        def send_message(self, msg):
+            sent_messages.append(
+                {
+                    'port': self.port,
+                    'tls': self.tls_started,
+                    'logged_in': self.logged_in,
+                    'to': msg['To'],
+                    'subject': msg['Subject'],
+                    'body': msg.get_content(),
+                }
+            )
+
+    monkeypatch.setattr(otp_service.smtplib, 'SMTP', FakeSMTP)
+    monkeypatch.setattr(otp_service.smtplib, 'SMTP_SSL', FakeSMTP)
+    monkeypatch.setattr(settings, 'SMTP_HOST', '127.0.0.1')
+    monkeypatch.setattr(settings, 'SMTP_PORT', 587)
+    monkeypatch.setattr(settings, 'SMTP_USER', 'shop@gmail.com')
+    monkeypatch.setattr(settings, 'SMTP_PASS', 'app-pass-16chars')
+    monkeypatch.setattr(settings, 'SMTP_FROM', 'VyaparBill <shop@gmail.com>')
+
+    with TestClient(app) as client:
+        email = f'imp-{uuid.uuid4().hex[:6]}@gmail.com'
+        otp_req = client.post(
+            '/api/auth/otp/request', json={'identifier': email, 'purpose': 'signup'}
+        )
+        assert otp_req.status_code == 200
+        assert otp_req.json()['channel'] == 'email'
+        assert otp_req.json()['devPreviewCode'] is None
+        assert len(sent_messages) == 1
+        assert sent_messages[0]['port'] == 587
+        assert sent_messages[0]['tls'] is True
+        assert sent_messages[0]['logged_in'] is True
+        assert sent_messages[0]['to'] == email
+
+        match = re.search(r'\b(\d{6})\b', str(sent_messages[0]['body']))
+        assert match is not None
+        otp = match.group(1)
+
+        # Also verify SSL port 465 path directly
+        monkeypatch.setattr(settings, 'SMTP_PORT', 465)
+        otp_service._send_email_otp(email, '123456', 'login')
+        assert sent_messages[-1]['port'] == 465
+
+        # Reset SMTP settings so remaining tests aren't affected
+        monkeypatch.setattr(settings, 'SMTP_HOST', '')
+        monkeypatch.setattr(settings, 'SMTP_PORT', 587)
+        monkeypatch.setattr(settings, 'SMTP_USER', '')
+        monkeypatch.setattr(settings, 'SMTP_PASS', '')
+
+        token = client.post(
+            '/api/auth/signup',
+            json={
+                'ownerName': 'Import Owner',
+                'shopName': 'Import Mart',
+                'identifier': email,
+                'password': 'password123',
+                'shopCategory': 'General Retail',
+                'otpCode': otp,
+            },
+        ).json()['accessToken']
+
+        # 2. CSV/Excel import: create mode + HSN + blank costPrice + invalid row handling
+        imp_res = client.post(
+            '/api/products/import',
+            json={
+                'mode': 'create',
+                'products': [
+                    {
+                        'name': 'Masala Oats',
+                        'barcode': '8901112223334',
+                        'hsnCode': '1904',
+                        'category': 'Breakfast',
+                        'productType': 'grocery',
+                        'unit': 'pack',
+                        'sellingPrice': '₹45.00',
+                        'costPrice': '',
+                        'taxPercent': '5%',
+                        'stockQty': 20,
+                        'minStockAlert': 4,
+                    },
+                    {
+                        'name': 'Broken Price Item',
+                        'sellingPrice': 'not-a-number',
+                        'stockQty': 5,
+                    },
+                ],
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert imp_res.status_code == 200
+        imp_body = imp_res.json()
+        assert imp_body['imported'] == 1
+        assert imp_body['skipped'] == 1
+        assert len(imp_body['errors']) == 1
+
+        prods = client.get('/api/products', headers={'Authorization': f'Bearer {token}'}).json()['items']
+        assert len(prods) == 1
+        assert prods[0]['hsnCode'] == '1904'
+        assert prods[0]['costPrice'] is None
+        assert prods[0]['stockQty'] == 20
+
+        # 3. Upsert mode increments stock & updates cost/price on matching barcode
+        imp_upsert = client.post(
+            '/api/products/import',
+            json={
+                'mode': 'upsert',
+                'products': [
+                    {
+                        'name': 'Masala Oats',
+                        'barcode': '8901112223334',
+                        'category': 'Breakfast',
+                        'sellingPrice': '48.00',
+                        'costPrice': '32.00',
+                        'stockQty': 10,
+                    }
+                ],
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert imp_upsert.status_code == 200
+        assert imp_upsert.json()['updated'] == 1
+        assert imp_upsert.json()['imported'] == 0
+
+        prod_after_upsert = client.get(
+            '/api/products', headers={'Authorization': f'Bearer {token}'}
+        ).json()['items'][0]
+        assert prod_after_upsert['stockQty'] == 30
+        assert prod_after_upsert['sellingPrice'] == '48.00'
+        assert prod_after_upsert['costPrice'] == '32.00'
+
+        # 4. Rename category & update productType cascading to products
+        rename_res = client.put(
+            '/api/products/categories',
+            json={
+                'oldName': 'Breakfast',
+                'newName': 'Morning Foods',
+                'productType': 'general_retail',
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert rename_res.status_code == 200
+        assert rename_res.json()['newName'] == 'Morning Foods'
+        assert rename_res.json()['updatedProducts'] == 1
+        assert rename_res.json()['categories'] == ['Morning Foods']
+
+        prod_after_rename = client.get(
+            '/api/products', headers={'Authorization': f'Bearer {token}'}
+        ).json()['items'][0]
+        assert prod_after_rename['category'] == 'Morning Foods'
+        assert prod_after_rename['productType'] == 'general_retail'
+
+        # 5. Purchase with sellingPrice update and invalid costPrice validation
+        bad_pur = client.post(
+            '/api/purchases',
+            json={
+                'supplierName': 'Test Dist',
+                'invoiceRef': 'INV-BAD',
+                'items': [
+                    {
+                        'productId': prod_after_rename['id'],
+                        'productName': 'Masala Oats',
+                        'quantity': 5,
+                        'costPrice': '-10',
+                    }
+                ],
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert bad_pur.status_code == 400
+
+        good_pur = client.post(
+            '/api/purchases',
+            json={
+                'supplierName': 'Test Dist',
+                'invoiceRef': 'INV-OK',
+                'items': [
+                    {
+                        'productId': prod_after_rename['id'],
+                        'productName': 'Masala Oats',
+                        'quantity': 5,
+                        'costPrice': '34.00',
+                        'sellingPrice': '50.00',
+                    }
+                ],
+            },
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert good_pur.status_code == 200
+        prod_after_pur = client.get(
+            '/api/products', headers={'Authorization': f'Bearer {token}'}
+        ).json()['items'][0]
+        assert prod_after_pur['stockQty'] == 35
+        assert prod_after_pur['sellingPrice'] == '50.00'
+
+

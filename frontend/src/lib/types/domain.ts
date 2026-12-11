@@ -129,6 +129,11 @@ export interface ShopSettings {
   defaultGstPercent?: string;
   logoUrl?: string;
   logoPublicId?: string;
+  tagline?: string;
+  brandColor?: string;
+  invoiceTemplate?: 'modern' | 'classic';
+  showLogoOnInvoice?: boolean;
+  showCustomerOnInvoice?: boolean;
 }
 
 export type OtpPurpose = 'signup' | 'login' | 'reset_password';

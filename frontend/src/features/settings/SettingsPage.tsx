@@ -532,6 +532,14 @@ export function SettingsPage() {
                     />
                   </div>
                   <div className="space-y-1 sm:col-span-2">
+                    <label className="text-sm font-medium">Shop Tagline (Shown on Receipt Header)</label>
+                    <Input
+                      value={form.tagline ?? 'Quality products. Better service.'}
+                      onChange={(e) => setForm({ ...form, tagline: e.target.value })}
+                      placeholder="Quality products. Better service."
+                    />
+                  </div>
+                  <div className="space-y-1 sm:col-span-2">
                     <label className="text-sm font-medium">Shop Address</label>
                     <Input
                       value={form.address}
@@ -581,7 +589,70 @@ export function SettingsPage() {
                     </div>
                   </div>
 
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-sm font-medium">Receipt Style</label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(['modern', 'classic'] as const).map((tpl) => (
+                          <Button
+                            key={tpl}
+                            type="button"
+                            size="sm"
+                            variant={(form.invoiceTemplate ?? 'modern') === tpl ? 'default' : 'outline'}
+                            onClick={() => setForm({ ...form, invoiceTemplate: tpl })}
+                          >
+                            {tpl === 'modern' ? 'Modern Dark' : 'Classic'}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-sm font-medium">Brand Header Color</label>
+                      <div className="flex items-center gap-1.5">
+                        {['#171717', '#0f172a', '#4338ca', '#059669', '#b91c1c'].map((col) => (
+                          <button
+                            key={col}
+                            type="button"
+                            onClick={() => setForm({ ...form, brandColor: col })}
+                            className={`h-7 w-7 rounded-full border-2 cursor-pointer ${
+                              (form.brandColor || '#171717').toLowerCase() === col
+                                ? 'border-primary scale-110'
+                                : 'border-transparent'
+                            }`}
+                            style={{ backgroundColor: col }}
+                            title={col}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          value={form.brandColor || '#171717'}
+                          onChange={(e) => setForm({ ...form, brandColor: e.target.value })}
+                          className="h-7 w-8 rounded border border-input bg-transparent cursor-pointer"
+                          title="Custom Brand Color"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="space-y-2 rounded-lg border border-border p-3 bg-muted/20">
+                    <label className="flex items-center justify-between text-sm cursor-pointer">
+                      <span>Show Logo / Store Icon on Bill</span>
+                      <input
+                        type="checkbox"
+                        checked={form.showLogoOnInvoice !== false}
+                        onChange={(e) => setForm({ ...form, showLogoOnInvoice: e.target.checked })}
+                        className="h-4 w-4"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between text-sm cursor-pointer">
+                      <span>Show Customer Name on Bill</span>
+                      <input
+                        type="checkbox"
+                        checked={form.showCustomerOnInvoice !== false}
+                        onChange={(e) => setForm({ ...form, showCustomerOnInvoice: e.target.checked })}
+                        className="h-4 w-4"
+                      />
+                    </label>
                     <label className="flex items-center justify-between text-sm cursor-pointer">
                       <span>Show CGST + SGST (50%/50%) Split</span>
                       <input
@@ -611,12 +682,42 @@ export function SettingsPage() {
                     </label>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="text-sm font-medium">Invoice Footer Note</label>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">Footer Message</label>
+                    <select
+                      value={
+                        [
+                          'Thank you! Visit again.',
+                          'Goods once sold will not be taken back.',
+                          'No exchange or return without original bill.',
+                          'Support local business. Thank you!',
+                        ].includes(form.invoiceFooter)
+                          ? form.invoiceFooter
+                          : '__custom__'
+                      }
+                      onChange={(e) => {
+                        if (e.target.value !== '__custom__') {
+                          setForm({ ...form, invoiceFooter: e.target.value });
+                        }
+                      }}
+                      className="flex h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm"
+                    >
+                      <option value="Thank you! Visit again.">Thank you! Visit again.</option>
+                      <option value="Goods once sold will not be taken back.">
+                        Goods once sold will not be taken back.
+                      </option>
+                      <option value="No exchange or return without original bill.">
+                        No exchange or return without original bill.
+                      </option>
+                      <option value="Support local business. Thank you!">
+                        Support local business. Thank you!
+                      </option>
+                      <option value="__custom__">Custom footer message…</option>
+                    </select>
                     <Input
                       value={form.invoiceFooter}
                       onChange={(e) => setForm({ ...form, invoiceFooter: e.target.value })}
-                      placeholder="Thank you! Goods once sold will not be returned after 7 days."
+                      placeholder="Thank you! Visit again."
                     />
                   </div>
                 </CardContent>

@@ -36,10 +36,15 @@ export function createSeedMockDatabase(): MockDatabaseState {
       taxInclusive: true,
       defaultPaperSize: '80mm',
       cashierMaxDiscountPct: 10,
-      invoiceFooter: 'Thank you for shopping with us! Goods once sold can be returned within 7 days with bill.',
+      invoiceFooter: 'Thank you! Visit again.',
       setupCompleted: false,
       customCategories: ['Medicines', 'Stationery', 'Books', 'Grocery', 'General Retail'],
       defaultGstPercent: '0',
+      tagline: 'Quality products. Better service.',
+      brandColor: '#171717',
+      invoiceTemplate: 'modern',
+      showLogoOnInvoice: true,
+      showCustomerOnInvoice: true,
     },
     users: [
       {

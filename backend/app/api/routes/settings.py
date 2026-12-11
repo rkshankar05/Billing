@@ -77,6 +77,11 @@ def _to_out(s: ShopSettings) -> ShopSettingsOut:
         defaultGstPercent=s.default_gst_percent or '0',
         logoUrl=s.logo_url,
         logoPublicId=s.logo_public_id,
+        tagline=s.tagline if s.tagline is not None else 'Quality products. Better service.',
+        brandColor=s.brand_color or '#171717',
+        invoiceTemplate=s.invoice_template or 'modern',
+        showLogoOnInvoice=s.show_logo_on_invoice,
+        showCustomerOnInvoice=s.show_customer_on_invoice,
     )
 
 
@@ -116,6 +121,11 @@ def update_settings(
         'showAmountInWords': 'show_amount_in_words',
         'showHsnOnInvoice': 'show_hsn_on_invoice',
         'defaultGstPercent': 'default_gst_percent',
+        'tagline': 'tagline',
+        'brandColor': 'brand_color',
+        'invoiceTemplate': 'invoice_template',
+        'showLogoOnInvoice': 'show_logo_on_invoice',
+        'showCustomerOnInvoice': 'show_customer_on_invoice',
     }
     for k, col in mapping.items():
         val = getattr(payload, k)

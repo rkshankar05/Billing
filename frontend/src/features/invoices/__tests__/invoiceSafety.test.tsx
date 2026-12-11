@@ -58,7 +58,7 @@ describe('InvoicePrintView', () => {
     const { container } = render(
       <InvoicePrintView bill={sampleBill} settings={sampleSettings} paperSize="80mm" />
     );
-    expect(screen.getByText('INV-9001')).toBeInTheDocument();
+    expect(screen.getByText(/INV-9001/)).toBeInTheDocument();
     expect(screen.getByText('Classmate Notebook')).toBeInTheDocument();
     expect(container.textContent).not.toContain('44.00');
     expect(container.textContent?.toLowerCase()).not.toContain('profit');

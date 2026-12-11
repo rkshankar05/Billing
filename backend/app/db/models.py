@@ -78,6 +78,11 @@ class ShopSettings(Base):
     default_gst_percent: Mapped[str] = mapped_column(String(12), nullable=False, default='0')
     logo_url: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     logo_public_id: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)
+    tagline: Mapped[str] = mapped_column(String(200), nullable=False, default='Quality products. Better service.')
+    brand_color: Mapped[str] = mapped_column(String(16), nullable=False, default='#171717')
+    invoice_template: Mapped[str] = mapped_column(String(24), nullable=False, default='modern')
+    show_logo_on_invoice: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    show_customer_on_invoice: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
 class Product(Base):

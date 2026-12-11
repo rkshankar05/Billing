@@ -131,6 +131,11 @@ class ShopSettingsOut(BaseModel):
     defaultGstPercent: str = '0'
     logoUrl: str | None = None
     logoPublicId: str | None = None
+    tagline: str = 'Quality products. Better service.'
+    brandColor: str = '#171717'
+    invoiceTemplate: str = 'modern'
+    showLogoOnInvoice: bool = True
+    showCustomerOnInvoice: bool = True
 
 
 class ShopSettingsUpdateIn(BaseModel):
@@ -155,6 +160,11 @@ class ShopSettingsUpdateIn(BaseModel):
     defaultGstPercent: str | None = None
     logoUrl: str | None = None
     logoPublicId: str | None = None
+    tagline: str | None = None
+    brandColor: str | None = None
+    invoiceTemplate: str | None = None
+    showLogoOnInvoice: bool | None = None
+    showCustomerOnInvoice: bool | None = None
 
 
 class DimensionsCm(BaseModel):

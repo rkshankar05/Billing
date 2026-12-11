@@ -99,6 +99,10 @@
 
 /* Print styles for A4, 80mm, and 58mm thermal invoices */
 @media print {
+  * {
+    print-color-adjust: exact !important;
+    -webkit-print-color-adjust: exact !important;
+  }
   body {
     background: #ffffff !important;
     color: #000000 !important;

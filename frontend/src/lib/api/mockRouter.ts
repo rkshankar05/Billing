@@ -213,8 +213,15 @@ export async function handleMockRequest<T>(
       shopName: shopName.trim(),
       shopCategory: shopCategory ?? 'general_retail',
       phone: !isEmail ? ident : db.settings.phone,
+      customCategories: [],
       setupCompleted: false,
     };
+    db.products = [];
+    db.bills = [];
+    db.customers = [];
+    db.ledger = [];
+    db.purchases = [];
+    await idbSet(MOCK_HELD_KEY, []);
     await saveDb(db);
     const { password: _pw, ...user } = newUser;
     currentMockUser = user;
@@ -273,7 +280,27 @@ export async function handleMockRequest<T>(
 
   if (method === 'PUT' && pathname === '/api/settings') {
     if (user.role !== 'admin') throw new MockApiError(403, 'Admin access required');
-    db.settings = { ...db.settings, ...(body as Partial<ShopSettings>) };
+    const patch = body as Partial<ShopSettings>;
+    if (Array.isArray(patch.customCategories)) {
+      const oldCats = db.settings.customCategories ?? [];
+      const cleaned: string[] = [];
+      const seen = new Set<string>();
+      for (const raw of patch.customCategories) {
+        const val = raw.trim();
+        if (val && !seen.has(val.toLowerCase())) {
+          seen.add(val.toLowerCase());
+          cleaned.push(val);
+        }
+      }
+      const removed = new Set(oldCats.map((c) => c.toLowerCase()).filter((c) => !seen.has(c)));
+      if (removed.size > 0) {
+        db.products = db.products.map((p) =>
+          removed.has(p.category.toLowerCase()) ? { ...p, category: '' } : p
+        );
+      }
+      patch.customCategories = cleaned;
+    }
+    db.settings = { ...db.settings, ...patch };
     await saveDb(db);
     return db.settings as T;
   }
@@ -315,6 +342,51 @@ export async function handleMockRequest<T>(
       databaseEngine: 'indexeddb-mock',
       supabaseDbConfigured: false,
       cloudinaryConfigured: false,
+    } as T;
+  }
+
+  if (method === 'POST' && pathname === '/api/system/clear-data') {
+    if (user.role !== 'admin') throw new MockApiError(403, 'Admin access required');
+    const { confirmText = '', includeStaff = false } = (body ?? {}) as {
+      confirmText?: string;
+      includeStaff?: boolean;
+    };
+    if (confirmText.trim().toUpperCase() !== 'CLEAR') {
+      throw new MockApiError(400, 'Please type CLEAR to confirm database reset');
+    }
+    const held = (await idbGet<HeldBill[]>(MOCK_HELD_KEY)) ?? [];
+    const clearedProducts = db.products.length;
+    const clearedBills = db.bills.length;
+    const clearedCustomers = db.customers.length;
+    const clearedPurchases = db.purchases.length;
+    const clearedHeldBills = held.length;
+    const clearedCategories = (db.settings.customCategories ?? []).length;
+
+    db.products = [];
+    db.bills = [];
+    db.customers = [];
+    db.ledger = [];
+    db.purchases = [];
+    db.settings.customCategories = [];
+    db.settings.lastCleanupAt = null;
+    await idbSet(MOCK_HELD_KEY, []);
+
+    let clearedStaff = 0;
+    if (includeStaff) {
+      const beforeUsers = db.users.length;
+      db.users = db.users.filter((u) => u.role === 'admin' || u.id === user.id);
+      clearedStaff = beforeUsers - db.users.length;
+    }
+
+    await saveDb(db);
+    return {
+      clearedProducts,
+      clearedBills,
+      clearedCustomers,
+      clearedPurchases,
+      clearedHeldBills,
+      clearedCategories,
+      clearedStaff,
     } as T;
   }
 
@@ -379,31 +451,42 @@ export async function handleMockRequest<T>(
   }
 
   if (method === 'GET' && pathname === '/api/products/categories') {
-    const custom = db.settings.customCategories ?? [];
-    const prodCats = db.products.map((p) => p.category);
-    const norm = (db.settings.shopCategory || '').toLowerCase();
-    const starter = norm.includes('pharmacy') || norm.includes('medical')
-      ? ['Medicines', 'General Retail']
-      : norm.includes('grocery') || norm.includes('kirana')
-        ? ['Grocery', 'General Retail']
-        : norm.includes('book')
-          ? ['Books', 'Stationery', 'General Retail']
-          : norm.includes('stationery')
-            ? ['Stationery', 'General Retail']
-            : norm.includes('electronic') || norm.includes('mobile')
-              ? ['Electronics', 'General Retail']
-              : norm.includes('cloth') || norm.includes('apparel')
-                ? ['Clothing', 'General Retail']
-                : norm.includes('hardware') || norm.includes('electrical')
-                  ? ['Hardware', 'General Retail']
-                  : norm.includes('bakery') || norm.includes('dairy')
-                    ? ['Bakery & Dairy', 'General Retail']
-                    : norm.includes('cosmetic') || norm.includes('beauty')
-                      ? ['Cosmetics', 'General Retail']
-                      : db.settings.shopCategory && norm !== 'general retail'
-                        ? [db.settings.shopCategory, 'General Retail']
-                        : ['General Retail'];
-    return Array.from(new Set([...custom, ...prodCats, ...starter])) as T;
+    return (db.settings.customCategories ?? []) as T;
+  }
+
+  if (method === 'POST' && pathname === '/api/products/categories') {
+    const { name = '' } = (body ?? {}) as { name?: string };
+    const clean = name.trim();
+    if (!clean) throw new MockApiError(400, 'Category name is required');
+    const existing = db.settings.customCategories ?? [];
+    if (existing.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      throw new MockApiError(409, 'Category already exists');
+    }
+    const next = [...existing, clean];
+    db.settings.customCategories = next;
+    await saveDb(db);
+    return { category: clean, categories: next } as T;
+  }
+
+  if (method === 'DELETE' && pathname === '/api/products/categories') {
+    if (user.role !== 'admin') throw new MockApiError(403, 'Admin access required');
+    const target = (params.get('name') ?? '').trim();
+    if (!target) throw new MockApiError(400, 'Category name is required');
+    const existing = db.settings.customCategories ?? [];
+    const matched = existing.find((c) => c.toLowerCase() === target.toLowerCase());
+    if (!matched) throw new MockApiError(404, 'Category not found');
+    const remaining = existing.filter((c) => c.toLowerCase() !== target.toLowerCase());
+    db.settings.customCategories = remaining;
+    let clearedProducts = 0;
+    db.products = db.products.map((p) => {
+      if (p.category.toLowerCase() === target.toLowerCase()) {
+        clearedProducts += 1;
+        return { ...p, category: '', updatedAt: new Date().toISOString() };
+      }
+      return p;
+    });
+    await saveDb(db);
+    return { deleted: matched, clearedProducts, categories: remaining } as T;
   }
 
   if (method === 'POST' && pathname === '/api/customers/cleanup-history') {
@@ -470,8 +553,16 @@ export async function handleMockRequest<T>(
 
   if (method === 'POST' && pathname === '/api/products') {
     const payload = body as Omit<Product, 'id' | 'updatedAt'>;
+    const cat = payload.category.trim();
+    if (cat) {
+      const existing = db.settings.customCategories ?? [];
+      if (!existing.some((c) => c.toLowerCase() === cat.toLowerCase())) {
+        db.settings.customCategories = [...existing, cat];
+      }
+    }
     const created: Product = {
       ...payload,
+      category: cat,
       id: `p-${generateUuid().slice(0, 8)}`,
       updatedAt: new Date().toISOString(),
     };
@@ -486,9 +577,17 @@ export async function handleMockRequest<T>(
     if (idx === -1) throw new MockApiError(404, 'Product not found');
     const existing = db.products[idx]!;
     const patch = body as Partial<Product>;
+    const nextCat = patch.category !== undefined ? patch.category.trim() : existing.category;
+    if (nextCat) {
+      const cats = db.settings.customCategories ?? [];
+      if (!cats.some((c) => c.toLowerCase() === nextCat.toLowerCase())) {
+        db.settings.customCategories = [...cats, nextCat];
+      }
+    }
     const updated: Product = {
       ...existing,
       ...patch,
+      category: nextCat,
       costPrice: user.role === 'admin' ? (patch.costPrice ?? existing.costPrice) : existing.costPrice,
       updatedAt: new Date().toISOString(),
     };
@@ -509,8 +608,16 @@ export async function handleMockRequest<T>(
     const rows = (body as { products: Omit<Product, 'id' | 'updatedAt'>[] }).products ?? [];
     let added = 0;
     for (const row of rows) {
+      const cat = row.category.trim();
+      if (cat) {
+        const cats = db.settings.customCategories ?? [];
+        if (!cats.some((c) => c.toLowerCase() === cat.toLowerCase())) {
+          db.settings.customCategories = [...cats, cat];
+        }
+      }
       db.products.unshift({
         ...row,
+        category: cat,
         id: `p-${generateUuid().slice(0, 8)}`,
         updatedAt: new Date().toISOString(),
       });
@@ -613,10 +720,11 @@ export async function handleMockRequest<T>(
       let batchNo: string | undefined;
 
       if (!productId && item.saveToInventory) {
+        const firstCat = (db.settings.customCategories ?? [])[0] ?? '';
         const newProd: Product = {
           id: `p-${generateUuid().slice(0, 8)}`,
           name: item.name,
-          category: 'General Retail',
+          category: firstCat,
           productType: db.settings.shopCategory,
           unit: item.unit || 'pcs',
           sellingPrice: item.unitPrice,

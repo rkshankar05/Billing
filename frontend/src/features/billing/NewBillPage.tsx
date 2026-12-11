@@ -181,19 +181,19 @@ export function NewBillPage() {
   });
 
   const { data: fetchedCategories = [] } = useQuery({
-    queryKey: ['product-categories'],
+    queryKey: ['product-categories', user?.shopId],
     queryFn: () => apiFetch<string[]>('/api/products/categories'),
     enabled: showInvPicker,
   });
 
+  useEffect(() => {
+    if (invCategory !== 'all' && !fetchedCategories.includes(invCategory)) {
+      setInvCategory('all');
+    }
+  }, [invCategory, fetchedCategories]);
+
   const inventoryQuickItems = inventoryBrowse?.items ?? [];
-  const categories = useMemo(() => {
-    const set = new Set<string>(fetchedCategories);
-    inventoryQuickItems.forEach((p) => {
-      if (p.category) set.add(p.category);
-    });
-    return ['all', ...Array.from(set)];
-  }, [fetchedCategories, inventoryQuickItems]);
+  const categories = useMemo(() => ['all', ...fetchedCategories], [fetchedCategories]);
 
   const searchItems = searchResult?.items ?? [];
 

@@ -1,6 +1,6 @@
 # VyaparBill — GitHub & $0 Free-Tier Deployment Guide
 
-Complete guide for **local setup**, **pushing safely to GitHub**, and **deploying at $0/month** on **Supabase + Cloudinary + Render + Cloudflare Pages**.
+Complete guide for **local setup**, **pushing safely to GitHub**, and **deploying at $0/month** on **Supabase + Cloudinary + Render + Vercel**.
 
 ---
 
@@ -118,21 +118,22 @@ Never commit `.env` files or real secrets. Only `.env.example` templates are tra
 1. On [render.com](https://render.com), click **New -> Blueprint** and select your GitHub repository (`render.yaml` is at the repo root).
 2. Set the secret environment variables in Render:
    - `DATABASE_URL` = Supabase Transaction Pooler URI
-   - `CORS_ORIGINS` = `https://<your-site>.pages.dev`
+   - `CORS_ORIGINS` = `https://<your-project>.vercel.app`
    - `SUPABASE_URL` & `SUPABASE_ANON_KEY`
    - `CLOUDINARY_URL` (format: `cloudinary://<key>:<secret>@<cloud_name>`) or the 3 `CLOUDINARY_*` keys
    - Optional OTP Email: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
 3. Render builds `backend/Dockerfile`, runs `alembic upgrade head`, and starts `uvicorn` with health check `/api/health`.
 
-### Step C: Cloudflare Pages (Frontend + Same-Site `/api/*` Proxy)
-1. On [dash.cloudflare.com](https://dash.cloudflare.com), go to **Workers & Pages -> Create -> Pages -> Connect to Git**.
-2. Configure build settings:
-   - **Root directory**: `frontend`
-   - **Build command**: `npm run build`
-   - **Build output directory**: `dist`
-3. Set **Environment variables** (Production & Preview):
+### Step C: Vercel (Frontend + Same-Site `/api/*` Proxy)
+1. On [vercel.com/new](https://vercel.com/new), import your GitHub repository.
+2. Configure project settings:
+   - **Framework Preset**: `Vite`
+   - **Root Directory**: `frontend`
+   - **Build Command**: `npm run build`
+   - **Output Directory**: `dist`
+3. Set **Environment Variables** (Production & Preview):
    - `VITE_USE_MOCKS` = `false`
-   - `BACKEND_ORIGIN` = `https://<your-render-service>.onrender.com` (used by `frontend/functions/api/[[path]].ts` so `httpOnly` refresh cookies remain same-site)
+   - `BACKEND_ORIGIN` = `https://<your-render-service>.onrender.com` (used by `frontend/api/[...path].ts` so `httpOnly` refresh cookies remain same-site, with `frontend/vercel.json` handling SPA rewrites)
 4. Deploy and check **Settings -> Cloud & System** in the app to confirm green badges for Supabase PostgreSQL & Cloudinary.
 
 ---

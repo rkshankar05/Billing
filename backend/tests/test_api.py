@@ -612,15 +612,33 @@ def test_billing_cannot_exceed_stock_and_saas_category_isolation():
         assert signup.status_code == 200
         token = signup.json()['accessToken']
 
-        # 2. Verify SaaS category isolation: Grocery shop only sees Grocery & General Retail, not Medicines/Books/Hardware
+        # 2. Verify strict shop-only categories: new Grocery shop starts with 0 categories (no starter/other options)
         cats = client.get('/api/products/categories', headers={'Authorization': f'Bearer {token}'})
         assert cats.status_code == 200
-        cat_list = cats.json()
-        assert 'Grocery' in cat_list
-        assert 'General Retail' in cat_list
-        assert 'Medicines' not in cat_list
-        assert 'Books' not in cat_list
-        assert 'Hardware' not in cat_list
+        assert cats.json() == []
+
+        # Create shop's own categories & verify duplicate check
+        cat_create = client.post(
+            '/api/products/categories',
+            json={'name': 'Grocery'},
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert cat_create.status_code == 200
+        assert cat_create.json()['categories'] == ['Grocery']
+
+        dup_cat = client.post(
+            '/api/products/categories',
+            json={'name': 'grocery'},
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        assert dup_cat.status_code == 409
+
+        cats_after = client.get('/api/products/categories', headers={'Authorization': f'Bearer {token}'})
+        assert cats_after.json() == ['Grocery']
+        assert 'General Retail' not in cats_after.json()
+        assert 'Medicines' not in cats_after.json()
+        assert 'Books' not in cats_after.json()
+        assert 'Hardware' not in cats_after.json()
 
         # 3. Create product with stockQty = 5
         prod = client.post(
@@ -808,4 +826,270 @@ def test_deployment_otp_never_leaks_and_strict_inventory_isolation(monkeypatch):
             headers={'Authorization': f'Bearer {token_b}'},
         )
         assert cross.status_code == 404
+
+
+def test_category_crud_isolation_and_clear_shop_db_data():
+    with TestClient(app) as client:
+        # 1. Create Shop A and Shop B
+        email_a = f'cata-{uuid.uuid4().hex[:6]}@gmail.com'
+        otp_a = client.post(
+            '/api/auth/otp/request', json={'identifier': email_a, 'purpose': 'signup'}
+        ).json()['devPreviewCode']
+        token_a = client.post(
+            '/api/auth/signup',
+            json={
+                'ownerName': 'Shop A Owner',
+                'shopName': 'Shop A Electronics',
+                'identifier': email_a,
+                'password': 'password123',
+                'shopCategory': 'Electronics & Mobile',
+                'otpCode': otp_a,
+            },
+        ).json()['accessToken']
+
+        email_b = f'catb-{uuid.uuid4().hex[:6]}@gmail.com'
+        otp_b = client.post(
+            '/api/auth/otp/request', json={'identifier': email_b, 'purpose': 'signup'}
+        ).json()['devPreviewCode']
+        token_b = client.post(
+            '/api/auth/signup',
+            json={
+                'ownerName': 'Shop B Owner',
+                'shopName': 'Shop B Bakery',
+                'identifier': email_b,
+                'password': 'password123',
+                'shopCategory': 'Bakery & Dairy',
+                'otpCode': otp_b,
+            },
+        ).json()['accessToken']
+
+        # Both shops start with zero categories
+        assert client.get('/api/products/categories', headers={'Authorization': f'Bearer {token_a}'}).json() == []
+        assert client.get('/api/products/categories', headers={'Authorization': f'Bearer {token_b}'}).json() == []
+
+        # Shop A creates categories (including '&' and '/' characters) and products
+        c1 = client.post(
+            '/api/products/categories',
+            json={'name': 'Chargers & Cables'},
+            headers={'Authorization': f'Bearer {token_a}'},
+        )
+        assert c1.status_code == 200
+        c2 = client.post(
+            '/api/products/categories',
+            json={'name': 'Audio / Earphones'},
+            headers={'Authorization': f'Bearer {token_a}'},
+        )
+        assert c2.status_code == 200
+
+        prod_a = client.post(
+            '/api/products',
+            json={
+                'name': 'Type-C Cable',
+                'sellingPrice': '199.00',
+                'costPrice': '90.00',
+                'stockQty': 10,
+                'unit': 'pcs',
+                'category': 'Chargers & Cables',
+                'productType': 'Electronics & Mobile',
+                'taxPercent': '18',
+                'minStockAlert': 2,
+            },
+            headers={'Authorization': f'Bearer {token_a}'},
+        )
+        assert prod_a.status_code == 200
+        prod_a_id = prod_a.json()['id']
+
+        # Shop B creates its own category and product
+        prod_b = client.post(
+            '/api/products',
+            json={
+                'name': 'Multigrain Bread',
+                'sellingPrice': '55.00',
+                'stockQty': 12,
+                'unit': 'pack',
+                'category': 'Fresh Breads',
+                'productType': 'Bakery & Dairy',
+                'taxPercent': '5',
+                'minStockAlert': 2,
+            },
+            headers={'Authorization': f'Bearer {token_b}'},
+        )
+        assert prod_b.status_code == 200
+
+        # Strictly isolated categories per shop
+        assert client.get('/api/products/categories', headers={'Authorization': f'Bearer {token_a}'}).json() == [
+            'Chargers & Cables',
+            'Audio / Earphones',
+        ]
+        assert client.get('/api/products/categories', headers={'Authorization': f'Bearer {token_b}'}).json() == [
+            'Fresh Breads'
+        ]
+
+        # Delete category 'Chargers & Cables' in Shop A -> removed from categories & cleared on product
+        del_cat = client.delete(
+            '/api/products/categories',
+            params={'name': 'Chargers & Cables'},
+            headers={'Authorization': f'Bearer {token_a}'},
+        )
+        assert del_cat.status_code == 200
+        assert del_cat.json()['deleted'] == 'Chargers & Cables'
+        assert del_cat.json()['clearedProducts'] == 1
+        assert del_cat.json()['categories'] == ['Audio / Earphones']
+
+        # Product still exists in Shop A with cleared category
+        prods_a_after_del = client.get('/api/products', headers={'Authorization': f'Bearer {token_a}'}).json()
+        assert prods_a_after_del['total'] == 1
+        assert prods_a_after_del['items'][0]['category'] == ''
+
+        # Deleting missing category -> 404
+        assert (
+            client.delete(
+                '/api/products/categories',
+                params={'name': 'NonExistent'},
+                headers={'Authorization': f'Bearer {token_a}'},
+            ).status_code
+            == 404
+        )
+
+        # Add bill, held bill, purchase, and cashier to Shop A before clearing DB data
+        bill_a = client.post(
+            '/api/bills',
+            json={
+                'idempotencyKey': f'clear-bill-{uuid.uuid4()}',
+                'items': [
+                    {
+                        'productId': prod_a_id,
+                        'name': 'Type-C Cable',
+                        'unit': 'pcs',
+                        'quantity': 1,
+                        'unitPrice': '199.00',
+                        'taxPercent': '18',
+                    }
+                ],
+                'customerName': 'Walkin Buyer',
+                'customerMobile': '9812345670',
+                'paymentMethod': 'credit',
+                'cashReceived': '0',
+            },
+            headers={'Authorization': f'Bearer {token_a}'},
+        )
+        assert bill_a.status_code == 200
+
+        held_a = client.post(
+            '/api/held-bills',
+            json={
+                'id': f'held-{uuid.uuid4().hex[:6]}',
+                'label': 'Draft #1',
+                'cart': {'items': []},
+                'heldAt': '2026-12-11T10:00:00Z',
+            },
+            headers={'Authorization': f'Bearer {token_a}'},
+        )
+        assert held_a.status_code == 200
+
+        pur_a = client.post(
+            '/api/purchases',
+            json={
+                'supplierName': 'Cable Corp',
+                'invoiceRef': 'SUP-1',
+                'items': [
+                    {
+                        'productId': prod_a_id,
+                        'productName': 'Type-C Cable',
+                        'quantity': 5,
+                        'costPrice': '90.00',
+                    }
+                ],
+            },
+            headers={'Authorization': f'Bearer {token_a}'},
+        )
+        assert pur_a.status_code == 200
+
+        cashier_email = f'cashier-{uuid.uuid4().hex[:6]}@gmail.com'
+        staff_res = client.post(
+            '/api/users',
+            json={
+                'name': 'Counter Cashier',
+                'identifier': cashier_email,
+                'password': 'password123',
+                'canEditPrice': False,
+            },
+            headers={'Authorization': f'Bearer {token_a}'},
+        )
+        assert staff_res.status_code == 200
+
+        cashier_token = client.post(
+            '/api/auth/login',
+            json={'identifier': cashier_email, 'password': 'password123'},
+        ).json()['accessToken']
+
+        # Cashier cannot delete category or clear DB data
+        assert (
+            client.delete(
+                '/api/products/categories',
+                params={'name': 'Audio / Earphones'},
+                headers={'Authorization': f'Bearer {cashier_token}'},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                '/api/system/clear-data',
+                json={'confirmText': 'CLEAR', 'includeStaff': False},
+                headers={'Authorization': f'Bearer {cashier_token}'},
+            ).status_code
+            == 403
+        )
+
+        # Wrong confirmation string rejected with 400
+        assert (
+            client.post(
+                '/api/system/clear-data',
+                json={'confirmText': 'NOPE', 'includeStaff': False},
+                headers={'Authorization': f'Bearer {token_a}'},
+            ).status_code
+            == 400
+        )
+
+        # Clear Shop A DB data (keeping staff)
+        cleared = client.post(
+            '/api/system/clear-data',
+            json={'confirmText': 'CLEAR', 'includeStaff': False},
+            headers={'Authorization': f'Bearer {token_a}'},
+        )
+        assert cleared.status_code == 200
+        body = cleared.json()
+        assert body['clearedProducts'] == 1
+        assert body['clearedBills'] == 1
+        assert body['clearedCustomers'] == 1
+        assert body['clearedPurchases'] == 1
+        assert body['clearedHeldBills'] == 1
+        assert body['clearedCategories'] == 1
+        assert body['clearedStaff'] == 0
+
+        # Verify Shop A is completely empty while Admin & Cashier remain
+        assert client.get('/api/products', headers={'Authorization': f'Bearer {token_a}'}).json()['total'] == 0
+        assert client.get('/api/products/categories', headers={'Authorization': f'Bearer {token_a}'}).json() == []
+        assert client.get('/api/bills', headers={'Authorization': f'Bearer {token_a}'}).json()['total'] == 0
+        assert client.get('/api/customers', headers={'Authorization': f'Bearer {token_a}'}).json()['total'] == 0
+        assert client.get('/api/purchases', headers={'Authorization': f'Bearer {token_a}'}).json() == []
+        assert client.get('/api/held-bills', headers={'Authorization': f'Bearer {token_a}'}).json() == []
+        assert len(client.get('/api/users', headers={'Authorization': f'Bearer {token_a}'}).json()) == 2
+
+        # Verify Shop B was completely unaffected
+        assert client.get('/api/products', headers={'Authorization': f'Bearer {token_b}'}).json()['total'] == 1
+        assert client.get('/api/products/categories', headers={'Authorization': f'Bearer {token_b}'}).json() == [
+            'Fresh Breads'
+        ]
+
+        # Clear again with includeStaff=True removes cashier while keeping Admin active
+        cleared2 = client.post(
+            '/api/system/clear-data',
+            json={'confirmText': 'CLEAR', 'includeStaff': True},
+            headers={'Authorization': f'Bearer {token_a}'},
+        )
+        assert cleared2.status_code == 200
+        assert cleared2.json()['clearedStaff'] == 1
+        assert len(client.get('/api/users', headers={'Authorization': f'Bearer {token_a}'}).json()) == 1
+        assert client.get('/api/auth/me', headers={'Authorization': f'Bearer {token_a}'}).status_code == 200
 

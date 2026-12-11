@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -172,12 +173,20 @@ def create_bill(
         batch_no: str | None = None
 
         if prod is None and item.saveToInventory:
+            shop_cats: list[str] = []
+            if shop and shop.custom_categories_json:
+                try:
+                    parsed = json.loads(shop.custom_categories_json)
+                    if isinstance(parsed, list):
+                        shop_cats = [str(c).strip() for c in parsed if str(c).strip()]
+                except Exception:
+                    shop_cats = []
             new_prod = Product(
                 id=f'p-{uuid.uuid4().hex[:8]}',
                 shop_id=user.active_shop_id,
                 name=item.name.strip(),
                 hsn_code=item.hsnCode.strip() if item.hsnCode else None,
-                category='General Retail',
+                category=shop_cats[0] if shop_cats else '',
                 product_type=shop.shop_category if shop else 'general_retail',
                 unit=item.unit or 'pcs',
                 selling_price=r2(unit_price),

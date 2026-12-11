@@ -1,4 +1,4 @@
-# Free-of-Cost Production Deployment Guide (Supabase + Cloudinary + Render + Cloudflare Pages)
+# Free-of-Cost Production Deployment Guide (Supabase + Cloudinary + Render + Vercel)
 
 This stack runs at **$0/month** on free tiers with multi-shop isolation, `httpOnly` cookie auth, and cloud image storage.
 
@@ -6,7 +6,7 @@ This stack runs at **$0/month** on free tiers with multi-shop isolation, `httpOn
 - **Database**: Supabase Free PostgreSQL (500 MB database, Transaction Pooler)
 - **Image Storage**: Cloudinary Free Tier (25 GB storage/bandwidth, WebP `< 200 KB` uploads)
 - **Backend API**: Render Free Web Service (`backend/Dockerfile`, FastAPI + Alembic + SQLAlchemy)
-- **Frontend + Same-Site Proxy**: Cloudflare Pages (`frontend/`) + Pages Function (`frontend/functions/api/[[path]].ts`)
+- **Frontend + Same-Site Proxy**: Vercel (`frontend/vercel.json`) + Serverless Proxy (`frontend/api/[...path].ts`)
 
 ---
 
@@ -36,17 +36,18 @@ To connect FastAPI to your live Supabase database:
 2. On [render.com](https://render.com), click **New -> Blueprint** (uses `render.yaml`).
 3. Set the environment variables:
    - `DATABASE_URL`: your Supabase Transaction Pooler URI
-   - `CORS_ORIGINS`: your Cloudflare Pages URL (e.g., `https://vyaparbill.pages.dev`)
+   - `CORS_ORIGINS`: your Vercel URL (e.g., `https://vyaparbill.vercel.app`)
    - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
 4. Render builds `backend/Dockerfile`, runs `alembic upgrade head` against Supabase Postgres, seeds initial demo users if empty, and starts `uvicorn`.
 
-## Step 4: Deploy Frontend (Cloudflare Pages Free Tier)
-1. On [dash.cloudflare.com](https://dash.cloudflare.com), go to **Workers & Pages -> Create -> Pages -> Connect to Git**.
+## Step 4: Deploy Frontend (Vercel Hobby Free Tier)
+1. On [vercel.com/new](https://vercel.com/new), import your GitHub repository.
 2. Build settings:
-   - **Root directory**: `frontend`
-   - **Build command**: `npm run build`
-   - **Build output directory**: `dist`
+   - **Framework Preset**: `Vite`
+   - **Root Directory**: `frontend`
+   - **Build Command**: `npm run build`
+   - **Output Directory**: `dist`
 3. Environment variables:
    - `VITE_USE_MOCKS` = `false`
    - `BACKEND_ORIGIN` = your Render URL (e.g., `https://vyaparbill-api.onrender.com`)
-4. Deploy! Verify in **Settings -> Cloud Integrations** that both **Supabase PostgreSQL** and **Cloudinary Connected** show green badges.
+4. Deploy! Verify in **Settings -> Cloud & System** that both **Supabase PostgreSQL** and **Cloudinary** show green badges.

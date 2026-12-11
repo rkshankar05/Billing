@@ -1,24 +1,40 @@
 import json
 import re
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_admin, serialize_user
 from app.core.config import settings
 from app.core.security import hash_password
-from app.db.models import ShopSettings, User
+from app.db.models import (
+    Bill,
+    BillLineItem,
+    Customer,
+    CustomerLedgerEntry,
+    HeldBill,
+    Product,
+    ProductBatch,
+    ShopSettings,
+    StockPurchase,
+    StockPurchaseItem,
+    User,
+)
 from app.db.session import get_db
 from app.schemas.all import (
     AuthUserOut,
+    ClearShopDataIn,
+    ClearShopDataOut,
     IntegrationStatusOut,
     ShopSettingsOut,
     ShopSettingsUpdateIn,
     StaffCreateIn,
     UserPatchIn,
 )
+from app.services.cloudinary_service import delete_cloudinary_image
 
 router = APIRouter(tags=['settings'])
 
@@ -112,7 +128,26 @@ def update_settings(
         s.logo_public_id = payload.logoPublicId or None
 
     if 'customCategories' in payload.model_fields_set and payload.customCategories is not None:
-        cleaned = list(dict.fromkeys(c.strip() for c in payload.customCategories if c.strip()))
+        old_cats = _parse_categories(s.custom_categories_json)
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw_cat in payload.customCategories:
+            val = raw_cat.strip()
+            if val and val.lower() not in seen:
+                seen.add(val.lower())
+                cleaned.append(val)
+        removed_lower = {c.lower() for c in old_cats if c.lower() not in seen}
+        if removed_lower:
+            affected = db.scalars(
+                select(Product).where(
+                    Product.shop_id == admin.active_shop_id,
+                    func.lower(Product.category).in_(removed_lower),
+                )
+            ).all()
+            now = datetime.now(timezone.utc)
+            for p in affected:
+                p.category = ''
+                p.updated_at = now
         s.custom_categories_json = json.dumps(cleaned)
 
     if 'autoClearHistoryDays' in payload.model_fields_set:
@@ -195,4 +230,74 @@ def integration_status(_: User = Depends(require_admin)):
         databaseEngine='postgresql' if settings.is_postgres else 'sqlite',
         supabaseDbConfigured=settings.is_supabase_db,
         cloudinaryConfigured=settings.is_cloudinary_configured,
+    )
+
+
+@router.post('/system/clear-data', response_model=ClearShopDataOut)
+async def clear_shop_data(
+    payload: ClearShopDataIn,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if payload.confirmText.strip().upper() != 'CLEAR':
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail='Please type CLEAR to confirm database reset',
+        )
+
+    shop_id = admin.active_shop_id
+
+    products_with_img = db.scalars(
+        select(Product).where(Product.shop_id == shop_id, Product.image_public_id.is_not(None))
+    ).all()
+    for prod in products_with_img:
+        if prod.image_public_id:
+            await delete_cloudinary_image(prod.image_public_id)
+
+    bill_ids_subq = select(Bill.id).where(Bill.shop_id == shop_id)
+    db.execute(delete(BillLineItem).where(BillLineItem.bill_id.in_(bill_ids_subq)))
+    cleared_bills = db.execute(delete(Bill).where(Bill.shop_id == shop_id)).rowcount or 0
+
+    cleared_held_bills = db.execute(delete(HeldBill).where(HeldBill.shop_id == shop_id)).rowcount or 0
+
+    purchase_ids_subq = select(StockPurchase.id).where(StockPurchase.shop_id == shop_id)
+    db.execute(delete(StockPurchaseItem).where(StockPurchaseItem.purchase_id.in_(purchase_ids_subq)))
+    cleared_purchases = db.execute(delete(StockPurchase).where(StockPurchase.shop_id == shop_id)).rowcount or 0
+
+    db.execute(delete(CustomerLedgerEntry).where(CustomerLedgerEntry.shop_id == shop_id))
+    cleared_customers = db.execute(delete(Customer).where(Customer.shop_id == shop_id)).rowcount or 0
+
+    product_ids_subq = select(Product.id).where(Product.shop_id == shop_id)
+    db.execute(delete(ProductBatch).where(ProductBatch.product_id.in_(product_ids_subq)))
+    cleared_products = db.execute(delete(Product).where(Product.shop_id == shop_id)).rowcount or 0
+
+    s = db.get(ShopSettings, shop_id)
+    cleared_categories = 0
+    if s:
+        cleared_categories = len(_parse_categories(s.custom_categories_json))
+        s.custom_categories_json = '[]'
+        s.last_cleanup_at = None
+
+    cleared_staff = 0
+    if payload.includeStaff:
+        cleared_staff = (
+            db.execute(
+                delete(User).where(
+                    User.shop_id == shop_id,
+                    User.role != 'admin',
+                    User.id != admin.id,
+                )
+            ).rowcount
+            or 0
+        )
+
+    db.commit()
+    return ClearShopDataOut(
+        clearedProducts=int(cleared_products),
+        clearedBills=int(cleared_bills),
+        clearedCustomers=int(cleared_customers),
+        clearedPurchases=int(cleared_purchases),
+        clearedHeldBills=int(cleared_held_bills),
+        clearedCategories=int(cleared_categories),
+        clearedStaff=int(cleared_staff),
     )

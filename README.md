@@ -10,7 +10,7 @@ A fast, keyboard-first **Digital Billing and Inventory** web application built f
 - **Lazy-Loaded Modules**: Three.js (`Product3DModal.tsx`), `jspdf` (`pdfGenerator.ts`), `xlsx` (`csvExcel.ts`)
 - **Backend (`backend/`)**: FastAPI, SQLAlchemy 2.0, Alembic, Pydantic v2, PyJWT (`httpOnly` refresh cookie + in-memory access token)
 - **Database & Storage**: Supabase PostgreSQL (local SQLite fallback for dev), Cloudinary WebP image storage (local inline `< 200 KB` WebP fallback)
-- **Free-Tier Hosting**: Cloudflare Pages + Pages Functions (`frontend/functions/api/[[path]].ts` same-site `/api/*` proxy) + Render Free Web Service (`render.yaml`)
+- **Free-Tier Hosting**: Vercel + Serverless Proxy (`frontend/api/[...path].ts` same-site `/api/*` proxy & `frontend/vercel.json`) + Render Free Web Service (`render.yaml`)
 
 ---
 
@@ -23,7 +23,7 @@ A fast, keyboard-first **Digital Billing and Inventory** web application built f
 ├── render.yaml               # Render Free Web Service blueprint
 ├── docs/
 │   ├── api-contract.md       # FastAPI endpoint specifications
-│   └── deployment.md         # $0 free-tier deployment guide (Supabase + Cloudinary + Render + Cloudflare)
+│   └── deployment.md         # $0 free-tier deployment guide (Supabase + Cloudinary + Render + Vercel)
 ├── backend/
 │   ├── alembic/              # Database migrations
 │   ├── app/
@@ -34,7 +34,8 @@ A fast, keyboard-first **Digital Billing and Inventory** web application built f
 │   │   └── services/         # Cloudinary signed upload service
 │   └── tests/                # pytest API & integration suite
 └── frontend/
-    ├── functions/api/        # Cloudflare Pages same-site reverse proxy
+    ├── api/[...path].ts      # Vercel Serverless same-site reverse proxy
+    ├── vercel.json           # Vercel Vite build & SPA rewrites
     └── src/
         ├── app/              # AppShell, Router, Role Guards
         ├── components/ui/    # Shared UI primitives

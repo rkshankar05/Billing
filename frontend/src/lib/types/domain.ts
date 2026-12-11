@@ -41,6 +41,27 @@ export interface CleanupHistoryResult {
   skippedDueCustomers: number;
 }
 
+export interface CategoryCreateResponse {
+  category: string;
+  categories: string[];
+}
+
+export interface CategoryDeleteResponse {
+  deleted: string;
+  clearedProducts: number;
+  categories: string[];
+}
+
+export interface ClearShopDataResult {
+  clearedProducts: number;
+  clearedBills: number;
+  clearedCustomers: number;
+  clearedPurchases: number;
+  clearedHeldBills: number;
+  clearedCategories: number;
+  clearedStaff: number;
+}
+
 export type PaperSize = 'a4' | '80mm' | '58mm';
 
 export type PaymentMethod = 'cash' | 'upi' | 'card' | 'credit';

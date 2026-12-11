@@ -110,7 +110,7 @@ export async function parseImportFile(
       return {
         name,
         barcode: String(r.Barcode ?? r.barcode ?? '').trim() || undefined,
-        category: String(r.Category ?? r.category ?? 'General Retail').trim(),
+        category: String(r.Category ?? r.category ?? '').trim(),
         productType,
         unit: String(r.Unit ?? r.unit ?? 'pcs').trim(),
         sellingPrice: Number(sellingPrice || 0).toFixed(2),

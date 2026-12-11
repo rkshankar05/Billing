@@ -79,8 +79,7 @@ export function ProductFormModal({
   const [imageInfo, setImageInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const fallbackCat = settings?.shopCategory?.trim() || 'General Retail';
-  const { data: categories = [fallbackCat] } = useQuery({
+  const { data: categories = [], isFetched: categoriesLoaded } = useQuery({
     queryKey: ['product-categories', user?.shopId],
     queryFn: () => apiFetch<string[]>('/api/products/categories'),
     enabled: open,
@@ -100,10 +99,10 @@ export function ProductFormModal({
       sellingPrice: initialProduct?.sellingPrice ?? '',
       stockQty: initialProduct?.stockQty ?? 0,
       unit: initialProduct?.unit ?? 'pcs',
-      category: initialProduct?.category ?? 'General Retail',
+      category: initialProduct?.category ?? '',
       productType: (initialProduct?.productType ??
         settings?.shopCategory ??
-        'general_retail') as ShopCategory,
+        'General Retail') as ShopCategory,
       barcode: initialProduct?.barcode ?? '',
       hsnCode: initialProduct?.hsnCode ?? '',
       manufacturer: initialProduct?.manufacturer ?? '',
@@ -156,10 +155,10 @@ export function ProductFormModal({
         sellingPrice: initialProduct?.sellingPrice ?? '',
         stockQty: initialProduct?.stockQty ?? 0,
         unit: initialProduct?.unit ?? 'pcs',
-        category: initialProduct?.category ?? 'General Retail',
+        category: initialProduct?.category ?? '',
         productType: (initialProduct?.productType ??
           settings?.shopCategory ??
-          'general_retail') as ShopCategory,
+          'General Retail') as ShopCategory,
         barcode: initialProduct?.barcode ?? '',
         hsnCode: initialProduct?.hsnCode ?? '',
         manufacturer: initialProduct?.manufacturer ?? '',
@@ -180,6 +179,21 @@ export function ProductFormModal({
       });
     }
   }, [open, initialProduct, reset, settings?.shopCategory, settings?.defaultGstPercent]);
+
+  const currentCategory = watch('category');
+
+  useEffect(() => {
+    if (!open || !categoriesLoaded) return;
+    if (categories.length === 0 && !initialProduct?.category) {
+      setCustomCategoryMode(true);
+    } else if (!customCategoryMode && !currentCategory && categories.length > 0) {
+      setValue('category', categories[0] ?? '');
+    }
+  }, [open, categoriesLoaded, categories, initialProduct?.category, customCategoryMode, currentCategory, setValue]);
+
+  const selectableCategories = Array.from(
+    new Set([...categories, initialProduct?.category].filter((c): c is string => Boolean(c && c.trim())))
+  );
 
   const productType = watch('productType');
 
@@ -312,7 +326,7 @@ export function ProductFormModal({
             <div className="space-y-1">
               <label className="text-sm font-medium">Category *</label>
               <select
-                value={customCategoryMode ? '__custom__' : watch('category')}
+                value={customCategoryMode ? '__custom__' : currentCategory}
                 onChange={(e) => {
                   if (e.target.value === '__custom__') {
                     setCustomCategoryMode(true);
@@ -324,17 +338,21 @@ export function ProductFormModal({
                 }}
                 className="flex h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm"
               >
-                {Array.from(new Set([...categories, watch('category')].filter(Boolean))).map((cat) => (
+                {selectableCategories.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
                 ))}
-                <option value="__custom__">+ Create Custom Category...</option>
+                <option value="__custom__">
+                  {selectableCategories.length === 0
+                    ? '+ Create Your First Category...'
+                    : '+ Create New Category...'}
+                </option>
               </select>
               {customCategoryMode && (
                 <Input
                   {...register('category')}
-                  placeholder="Enter new category name"
+                  placeholder="Enter your category name"
                   className="mt-1.5"
                   autoFocus
                 />

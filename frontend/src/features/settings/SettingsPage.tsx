@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Check,
   Cloud,
   Database,
@@ -23,15 +24,18 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
+import { Modal } from '@/components/ui/modal';
 import { useAuth } from '@/features/auth/AuthContext';
 import { InvoicePrintView } from '@/features/invoices/InvoicePrintView';
 import { apiFetch, apiUploadFile, USE_MOCKS } from '@/lib/api/client';
 import { compressImageToWebP } from '@/lib/image/compressToWebP';
 import { mockSimulation, resetMockDb } from '@/lib/api/mockRouter';
+import { idbDelete } from '@/lib/storage/idb';
 import type {
   AuthUser,
   Bill,
   CleanupHistoryResult,
+  ClearShopDataResult,
   IntegrationStatus,
   MediaUploadResponse,
   PaperSize,
@@ -122,6 +126,12 @@ export function SettingsPage() {
   const [cleanupConfirmOpen, setCleanupConfirmOpen] = useState(false);
   const [cleanupResult, setCleanupResult] = useState<CleanupHistoryResult | null>(null);
 
+  const [clearDbOpen, setClearDbOpen] = useState(false);
+  const [clearConfirmText, setClearConfirmText] = useState('');
+  const [clearIncludeStaff, setClearIncludeStaff] = useState(false);
+  const [clearDbError, setClearDbError] = useState<string | null>(null);
+  const [clearDbResult, setClearDbResult] = useState<ClearShopDataResult | null>(null);
+
   const [resetOpen, setResetOpen] = useState(false);
   const [coldStartMs, setColdStartMs] = useState(mockSimulation.coldStartDelayMs);
 
@@ -156,8 +166,37 @@ export function SettingsPage() {
     onSuccess: async () => {
       await Promise.all([refreshSettings(), refreshShops()]);
       void queryClient.invalidateQueries({ queryKey: ['product-categories'] });
+      void queryClient.invalidateQueries({ queryKey: ['products'] });
+      void queryClient.invalidateQueries({ queryKey: ['products-valuation'] });
+      void queryClient.invalidateQueries({ queryKey: ['billing-inventory-browse'] });
       setSavedMsg('Settings saved!');
       setTimeout(() => setSavedMsg(null), 3000);
+    },
+  });
+
+  const clearDbMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<ClearShopDataResult>('/api/system/clear-data', {
+        method: 'POST',
+        body: {
+          confirmText: clearConfirmText.trim(),
+          includeStaff: clearIncludeStaff,
+        },
+      }),
+    onSuccess: async (res) => {
+      await idbDelete('active_cart');
+      queryClient.clear();
+      await Promise.all([refreshSettings(), refreshShops()]);
+      setClearDbResult(res);
+      setClearDbOpen(false);
+      setClearConfirmText('');
+      setClearIncludeStaff(false);
+      setClearDbError(null);
+      setSavedMsg('Shop database data cleared!');
+      setTimeout(() => setSavedMsg(null), 4000);
+    },
+    onError: (err) => {
+      setClearDbError(err instanceof Error ? err.message : 'Failed to clear database data');
     },
   });
 
@@ -242,9 +281,9 @@ export function SettingsPage() {
     { id: 'invoice', label: 'Invoice & Print', desc: 'Prefix, GST split, preview', icon: Printer },
     { id: 'taxes', label: 'Taxes & Pricing', desc: 'GST mode, cashier discount', icon: Percent },
     { id: 'categories', label: 'Categories & Inventory', desc: 'Custom item groups', icon: Tag },
-    { id: 'cleanup', label: 'Customer Cleanup', desc: 'Auto-clear settled logs', icon: History },
+    { id: 'cleanup', label: 'Data & Cleanup', desc: 'Auto-clear logs & wipe DB', icon: History },
     { id: 'staff', label: 'Staff & Roles', desc: 'Cashiers & permissions', icon: Shield },
-    { id: 'cloud', label: 'Cloud & System', desc: 'Supabase & Cloudinary', icon: Cloud },
+    { id: 'cloud', label: 'Cloud & System', desc: 'Supabase, Cloudinary & DB', icon: Cloud },
   ];
 
   const customCategories = form.customCategories ?? [];
@@ -263,6 +302,44 @@ export function SettingsPage() {
     billNumber: `${form.invoicePrefix || 'INV-'}1042`,
     taxInclusive: form.taxInclusive,
   };
+
+  const clearDbCard = (
+    <Card className="border-destructive/40">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-destructive text-base">
+          <AlertTriangle className="h-5 w-5" /> Clear My Database Data
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <p className="text-sm text-muted-foreground">
+          Permanently wipe all business records for <strong>{form.shopName}</strong> (products,
+          categories, bills, customers &amp; credit ledger, stock purchases, held bills, and local
+          draft cart). Your shop profile, Admin login, and other shops remain untouched.
+        </p>
+        {clearDbResult && (
+          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300">
+            Cleared {clearDbResult.clearedProducts} product(s), {clearDbResult.clearedCategories}{' '}
+            category(s), {clearDbResult.clearedBills} bill(s), {clearDbResult.clearedCustomers}{' '}
+            customer(s), {clearDbResult.clearedPurchases} purchase(s), and{' '}
+            {clearDbResult.clearedHeldBills} held bill(s)
+            {clearDbResult.clearedStaff > 0 ? `, plus ${clearDbResult.clearedStaff} staff account(s)` : ''}.
+          </div>
+        )}
+        <Button
+          type="button"
+          variant="destructive"
+          onClick={() => {
+            setClearConfirmText('');
+            setClearIncludeStaff(false);
+            setClearDbError(null);
+            setClearDbOpen(true);
+          }}
+        >
+          <Trash2 className="h-4 w-4" /> Clear My Database Data
+        </Button>
+      </CardContent>
+    </Card>
+  );
 
   return (
     <div className="space-y-4">
@@ -685,60 +762,64 @@ export function SettingsPage() {
           )}
 
           {section === 'cleanup' && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Auto-Clear Settled Customer History</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <p className="text-sm text-muted-foreground">
-                  Automatically delete settled bills and ledger records older than the selected period.
-                  Customers with pending Udhar/credit dues are always skipped safely.
-                </p>
-                <div className="grid sm:grid-cols-3 gap-2">
-                  {RETENTION_OPTIONS.map((opt) => {
-                    const active = (form.autoClearHistoryDays ?? null) === opt.days;
-                    return (
-                      <button
-                        key={opt.label}
-                        type="button"
-                        onClick={() => setForm({ ...form, autoClearHistoryDays: opt.days })}
-                        className={`rounded-lg border p-3 text-left transition-colors cursor-pointer ${
-                          active
-                            ? 'border-primary bg-primary/10 text-primary'
-                            : 'border-border hover:bg-muted/40'
-                        }`}
-                      >
-                        <p className="text-sm font-semibold">{opt.label}</p>
-                        <p className="text-[11px] text-muted-foreground">{opt.desc}</p>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border">
-                  <div className="text-xs text-muted-foreground">
-                    {form.lastCleanupAt
-                      ? `Last cleanup: ${formatDateTime(form.lastCleanupAt)}`
-                      : 'No cleanup has been run yet.'}
+            <div className="space-y-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Auto-Clear Settled Customer History</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <p className="text-sm text-muted-foreground">
+                    Automatically delete settled bills and ledger records older than the selected period.
+                    Customers with pending Udhar/credit dues are always skipped safely.
+                  </p>
+                  <div className="grid sm:grid-cols-3 gap-2">
+                    {RETENTION_OPTIONS.map((opt) => {
+                      const active = (form.autoClearHistoryDays ?? null) === opt.days;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => setForm({ ...form, autoClearHistoryDays: opt.days })}
+                          className={`rounded-lg border p-3 text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-primary bg-primary/10 text-primary'
+                              : 'border-border hover:bg-muted/40'
+                          }`}
+                        >
+                          <p className="text-sm font-semibold">{opt.label}</p>
+                          <p className="text-[11px] text-muted-foreground">{opt.desc}</p>
+                        </button>
+                      );
+                    })}
                   </div>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    disabled={!form.autoClearHistoryDays || cleanupMutation.isPending}
-                    onClick={() => setCleanupConfirmOpen(true)}
-                  >
-                    <Trash2 className="h-4 w-4" /> Run Cleanup Now
-                  </Button>
-                </div>
 
-                {cleanupResult && (
-                  <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300">
-                    Cleared {cleanupResult.clearedBills} bill(s) and {cleanupResult.clearedLedgerEntries}{' '}
-                    ledger entry(s). Skipped {cleanupResult.skippedDueCustomers} customer(s) with dues.
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border">
+                    <div className="text-xs text-muted-foreground">
+                      {form.lastCleanupAt
+                        ? `Last cleanup: ${formatDateTime(form.lastCleanupAt)}`
+                        : 'No cleanup has been run yet.'}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      disabled={!form.autoClearHistoryDays || cleanupMutation.isPending}
+                      onClick={() => setCleanupConfirmOpen(true)}
+                    >
+                      <Trash2 className="h-4 w-4" /> Run Cleanup Now
+                    </Button>
                   </div>
-                )}
-              </CardContent>
-            </Card>
+
+                  {cleanupResult && (
+                    <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300">
+                      Cleared {cleanupResult.clearedBills} bill(s) and {cleanupResult.clearedLedgerEntries}{' '}
+                      ledger entry(s). Skipped {cleanupResult.skippedDueCustomers} customer(s) with dues.
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              {clearDbCard}
+            </div>
           )}
 
           {section === 'staff' && (
@@ -839,67 +920,71 @@ export function SettingsPage() {
           )}
 
           {section === 'cloud' && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Database className="h-5 w-5" /> Cloud &amp; System Diagnostics
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid sm:grid-cols-3 gap-3">
-                  <div className="rounded-lg border border-border p-3">
-                    <p className="text-xs text-muted-foreground">Database Engine</p>
-                    <p className="font-semibold text-sm mt-0.5">
-                      {integrations?.databaseEngine || (USE_MOCKS ? 'Browser Mock' : 'SQLite / Postgres')}
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-border p-3">
-                    <p className="text-xs text-muted-foreground">Supabase Postgres</p>
-                    <Badge
-                      variant={integrations?.supabaseDbConfigured ? 'success' : 'secondary'}
-                      className="mt-1"
-                    >
-                      {integrations?.supabaseDbConfigured ? 'Connected' : 'Local SQLite'}
-                    </Badge>
-                  </div>
-                  <div className="rounded-lg border border-border p-3">
-                    <p className="text-xs text-muted-foreground">Cloudinary Media</p>
-                    <Badge
-                      variant={integrations?.cloudinaryConfigured ? 'success' : 'secondary'}
-                      className="mt-1"
-                    >
-                      {integrations?.cloudinaryConfigured ? 'Connected' : 'Inline WebP'}
-                    </Badge>
-                  </div>
-                </div>
-
-                {USE_MOCKS && (
-                  <div className="pt-3 border-t border-border space-y-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-medium">Cold-Start Delay Simulation (ms)</p>
-                        <p className="text-xs text-muted-foreground">
-                          Test the &quot;starting up&quot; status banner when delay &gt; 2500ms
-                        </p>
-                      </div>
-                      <Input
-                        type="number"
-                        className="w-28"
-                        value={coldStartMs}
-                        onChange={(e) => {
-                          const v = Number(e.target.value) || 0;
-                          setColdStartMs(v);
-                          mockSimulation.coldStartDelayMs = v;
-                        }}
-                      />
+            <div className="space-y-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Database className="h-5 w-5" /> Cloud &amp; System Diagnostics
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid sm:grid-cols-3 gap-3">
+                    <div className="rounded-lg border border-border p-3">
+                      <p className="text-xs text-muted-foreground">Database Engine</p>
+                      <p className="font-semibold text-sm mt-0.5">
+                        {integrations?.databaseEngine || (USE_MOCKS ? 'Browser Mock' : 'SQLite / Postgres')}
+                      </p>
                     </div>
-                    <Button variant="destructive" size="sm" onClick={() => setResetOpen(true)}>
-                      <RefreshCw className="h-4 w-4" /> Reset Mock Demo Database
-                    </Button>
+                    <div className="rounded-lg border border-border p-3">
+                      <p className="text-xs text-muted-foreground">Supabase Postgres</p>
+                      <Badge
+                        variant={integrations?.supabaseDbConfigured ? 'success' : 'secondary'}
+                        className="mt-1"
+                      >
+                        {integrations?.supabaseDbConfigured ? 'Connected' : 'Local SQLite'}
+                      </Badge>
+                    </div>
+                    <div className="rounded-lg border border-border p-3">
+                      <p className="text-xs text-muted-foreground">Cloudinary Media</p>
+                      <Badge
+                        variant={integrations?.cloudinaryConfigured ? 'success' : 'secondary'}
+                        className="mt-1"
+                      >
+                        {integrations?.cloudinaryConfigured ? 'Connected' : 'Inline WebP'}
+                      </Badge>
+                    </div>
                   </div>
-                )}
-              </CardContent>
-            </Card>
+
+                  {USE_MOCKS && (
+                    <div className="pt-3 border-t border-border space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-medium">Cold-Start Delay Simulation (ms)</p>
+                          <p className="text-xs text-muted-foreground">
+                            Test the &quot;starting up&quot; status banner when delay &gt; 2500ms
+                          </p>
+                        </div>
+                        <Input
+                          type="number"
+                          className="w-28"
+                          value={coldStartMs}
+                          onChange={(e) => {
+                            const v = Number(e.target.value) || 0;
+                            setColdStartMs(v);
+                            mockSimulation.coldStartDelayMs = v;
+                          }}
+                        />
+                      </div>
+                      <Button variant="destructive" size="sm" onClick={() => setResetOpen(true)}>
+                        <RefreshCw className="h-4 w-4" /> Reset Mock Demo Database
+                      </Button>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              {clearDbCard}
+            </div>
           )}
         </div>
       </div>
@@ -926,6 +1011,67 @@ export function SettingsPage() {
           window.location.reload();
         }}
       />
+
+      <Modal
+        open={clearDbOpen}
+        onClose={() => setClearDbOpen(false)}
+        title="Clear My Database Data?"
+        description={`This permanently deletes all records for "${form.shopName}" in the database. This action cannot be undone.`}
+      >
+        <div className="space-y-4">
+          {clearDbError && (
+            <div className="rounded-lg bg-destructive/10 border border-destructive/30 px-3 py-2 text-xs text-destructive">
+              {clearDbError}
+            </div>
+          )}
+
+          <ul className="text-xs text-muted-foreground list-disc pl-5 space-y-1">
+            <li>All Inventory Products &amp; Batches</li>
+            <li>All Custom Categories</li>
+            <li>All Bills, Invoices &amp; Held Bills</li>
+            <li>All Customers &amp; Credit Ledger Entries</li>
+            <li>All Stock Purchase Records</li>
+          </ul>
+
+          <label className="flex items-center gap-2 text-xs font-medium cursor-pointer rounded-lg border border-border p-2.5">
+            <input
+              type="checkbox"
+              checked={clearIncludeStaff}
+              onChange={(e) => setClearIncludeStaff(e.target.checked)}
+              className="h-4 w-4"
+            />
+            <span>Also delete staff cashier accounts for this shop</span>
+          </label>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium">
+              Type <code className="px-1 py-0.5 rounded bg-muted font-bold">CLEAR</code> to confirm
+            </label>
+            <Input
+              value={clearConfirmText}
+              onChange={(e) => setClearConfirmText(e.target.value)}
+              placeholder="CLEAR"
+              autoFocus
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-border">
+            <Button type="button" variant="outline" onClick={() => setClearDbOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={
+                clearConfirmText.trim().toUpperCase() !== 'CLEAR' || clearDbMutation.isPending
+              }
+              onClick={() => clearDbMutation.mutate()}
+            >
+              {clearDbMutation.isPending ? 'Clearing…' : 'Permanently Clear Data'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

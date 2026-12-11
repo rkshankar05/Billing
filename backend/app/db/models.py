@@ -88,7 +88,7 @@ class Product(Base):
     name: Mapped[str] = mapped_column(String(200), index=True, nullable=False)
     barcode: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
     hsn_code: Mapped[str | None] = mapped_column(String(24), nullable=True)
-    category: Mapped[str] = mapped_column(String(80), nullable=False, default='General Retail')
+    category: Mapped[str] = mapped_column(String(80), nullable=False, default='')
     product_type: Mapped[str] = mapped_column(String(80), nullable=False, default='General Retail')
     unit: Mapped[str] = mapped_column(String(24), nullable=False, default='pcs')
     selling_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)

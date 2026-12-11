@@ -19,6 +19,7 @@ All requests go through `src/lib/api/client.ts` with `credentials: 'include'` (f
 - `POST /api/users` (Admin only) -> `AuthUser` (`{ name, identifier, password, canEditPrice }`)
 - `PATCH /api/users/:id` (Admin only) -> `AuthUser`
 - `GET /api/system/integrations` (Admin only) -> `{ databaseEngine, supabaseDbConfigured, cloudinaryConfigured }`
+- `POST /api/system/clear-data` (Admin only) -> Request: `{ confirmText: "CLEAR", includeStaff?: boolean }` -> `{ clearedProducts, clearedBills, clearedCustomers, clearedPurchases, clearedHeldBills, clearedCategories, clearedStaff }`
 
 ## Media Storage (Cloudinary + Local Fallback)
 - `POST /api/media/upload` (`multipart/form-data`, `file` field)
@@ -26,6 +27,9 @@ All requests go through `src/lib/api/client.ts` with `credentials: 'include'` (f
   - Response: `{ url, publicId, storage, bytes }`
 
 ## Products / Inventory
+- `GET /api/products/categories` -> `string[]` (active shop's own created categories only)
+- `POST /api/products/categories` -> Request: `{ name }` -> `{ category, categories }`
+- `DELETE /api/products/categories?name=...` (Admin only) -> `{ deleted, clearedProducts, categories }`
 - `GET /api/products?q=&category=&stockFilter=&page=&pageSize=` -> `PaginatedResponse<Product>` (`costPrice` stripped for `cashier`)
 - `POST /api/products` -> `Product`
 - `PUT /api/products/:id` -> `Product`

@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -42,6 +43,7 @@ def seed_initial_data(db: Session) -> None:
             default_paper_size='80mm',
             cashier_max_discount_pct=10,
             invoice_footer='Thank you for shopping with us!',
+            custom_categories_json=json.dumps(['Medicines', 'Stationery', 'Books', 'Grocery']),
             setup_completed=False,
         )
     )

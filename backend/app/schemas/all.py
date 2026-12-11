@@ -207,11 +207,41 @@ class ProductOut(BaseModel):
     updatedAt: str
 
 
+class CategoryIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class CategoryCreateOut(BaseModel):
+    category: str
+    categories: list[str]
+
+
+class CategoryDeleteOut(BaseModel):
+    deleted: str
+    clearedProducts: int
+    categories: list[str]
+
+
+class ClearShopDataIn(BaseModel):
+    confirmText: str
+    includeStaff: bool = False
+
+
+class ClearShopDataOut(BaseModel):
+    clearedProducts: int
+    clearedBills: int
+    clearedCustomers: int
+    clearedPurchases: int
+    clearedHeldBills: int
+    clearedCategories: int
+    clearedStaff: int
+
+
 class ProductIn(BaseModel):
     name: str = Field(min_length=1)
     barcode: str | None = None
     hsnCode: str | None = None
-    category: str = 'General Retail'
+    category: str = ''
     productType: str = 'general_retail'
     unit: str = 'pcs'
     sellingPrice: str

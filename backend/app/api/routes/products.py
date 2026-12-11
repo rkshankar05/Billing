@@ -3,42 +3,43 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_current_user, require_admin, serialize_product
 from app.db.models import Product, ProductBatch, ShopSettings, User
 from app.db.session import get_db
-from app.schemas.all import ProductImportIn, ProductIn, ProductOut
+from app.schemas.all import (
+    CategoryCreateOut,
+    CategoryDeleteOut,
+    CategoryIn,
+    ProductImportIn,
+    ProductIn,
+    ProductOut,
+)
 from app.services.cloudinary_service import delete_cloudinary_image
 
 router = APIRouter(prefix='/products', tags=['products'])
 
-def _starter_categories_for_shop(shop_category: str | None) -> list[str]:
-    norm = (shop_category or '').strip().lower()
-    if 'pharmacy' in norm or 'medical' in norm:
-        return ['Medicines', 'General Retail']
-    if 'grocery' in norm or 'kirana' in norm:
-        return ['Grocery', 'General Retail']
-    if 'book' in norm:
-        return ['Books', 'Stationery', 'General Retail']
-    if 'stationery' in norm:
-        return ['Stationery', 'General Retail']
-    if 'electronic' in norm or 'mobile' in norm:
-        return ['Electronics', 'General Retail']
-    if 'cloth' in norm or 'apparel' in norm:
-        return ['Clothing', 'General Retail']
-    if 'hardware' in norm or 'electrical' in norm:
-        return ['Hardware', 'General Retail']
-    if 'bakery' in norm or 'dairy' in norm:
-        return ['Bakery & Dairy', 'General Retail']
-    if 'cosmetic' in norm or 'beauty' in norm:
-        return ['Cosmetics', 'General Retail']
-    label = (shop_category or '').strip()
-    if label and label.lower() != 'general retail':
-        return [label, 'General Retail']
-    return ['General Retail']
+
+def _parse_categories(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        if not isinstance(parsed, list):
+            return []
+    except Exception:
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in parsed:
+        val = str(item).strip()
+        if val and val.lower() not in seen:
+            seen.add(val.lower())
+            cleaned.append(val)
+    return cleaned
 
 
 def _ensure_custom_category(db: Session, shop_id: str, category: str) -> None:
@@ -48,14 +49,8 @@ def _ensure_custom_category(db: Session, shop_id: str, category: str) -> None:
     s = db.get(ShopSettings, shop_id)
     if not s:
         return
-    try:
-        existing = json.loads(s.custom_categories_json or '[]')
-        if not isinstance(existing, list):
-            existing = []
-    except Exception:
-        existing = []
-    starter = _starter_categories_for_shop(s.shop_category)
-    if cat not in existing and cat not in starter:
+    existing = _parse_categories(s.custom_categories_json)
+    if not any(c.lower() == cat.lower() for c in existing):
         existing.append(cat)
         s.custom_categories_json = json.dumps(existing)
 
@@ -63,28 +58,70 @@ def _ensure_custom_category(db: Session, shop_id: str, category: str) -> None:
 @router.get('/categories', response_model=list[str])
 def list_categories(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     s = db.get(ShopSettings, user.active_shop_id)
-    custom: list[str] = []
-    if s and s.custom_categories_json:
-        try:
-            parsed = json.loads(s.custom_categories_json)
-            if isinstance(parsed, list):
-                custom = [str(x).strip() for x in parsed if str(x).strip()]
-        except Exception:
-            pass
+    return _parse_categories(s.custom_categories_json if s else None)
 
-    product_cats = db.scalars(
-        select(Product.category).where(Product.shop_id == user.active_shop_id).distinct()
+
+@router.post('/categories', response_model=CategoryCreateOut)
+def create_category(
+    payload: CategoryIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Category name is required')
+    s = db.get(ShopSettings, user.active_shop_id)
+    if not s:
+        raise HTTPException(status_code=404, detail='Shop settings not found')
+
+    existing = _parse_categories(s.custom_categories_json)
+    if any(c.lower() == name.lower() for c in existing):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='Category already exists')
+
+    existing.append(name)
+    s.custom_categories_json = json.dumps(existing)
+    db.commit()
+    return CategoryCreateOut(category=name, categories=existing)
+
+
+@router.delete('/categories', response_model=CategoryDeleteOut)
+def delete_category(
+    name: str = Query(..., min_length=1),
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    target = name.strip()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Category name is required')
+    s = db.get(ShopSettings, admin.active_shop_id)
+    if not s:
+        raise HTTPException(status_code=404, detail='Shop settings not found')
+
+    existing = _parse_categories(s.custom_categories_json)
+    matched = next((c for c in existing if c.lower() == target.lower()), None)
+    if matched is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Category not found')
+
+    remaining = [c for c in existing if c.lower() != target.lower()]
+    s.custom_categories_json = json.dumps(remaining)
+
+    products = db.scalars(
+        select(Product).where(
+            Product.shop_id == admin.active_shop_id,
+            func.lower(Product.category) == target.lower(),
+        )
     ).all()
-    starter = _starter_categories_for_shop(s.shop_category if s else None)
+    now = datetime.now(timezone.utc)
+    for p in products:
+        p.category = ''
+        p.updated_at = now
 
-    merged: list[str] = []
-    seen: set[str] = set()
-    for c in [*custom, *product_cats, *starter]:
-        val = c.strip()
-        if val and val.lower() not in seen:
-            seen.add(val.lower())
-            merged.append(val)
-    return merged
+    db.commit()
+    return CategoryDeleteOut(
+        deleted=matched,
+        clearedProducts=len(products),
+        categories=remaining,
+    )
 
 
 @router.get('')
@@ -139,8 +176,9 @@ def create_product(
     db: Session = Depends(get_db),
 ):
     is_admin = user.role == 'admin'
-    cat = payload.category.strip() or 'General Retail'
-    _ensure_custom_category(db, user.active_shop_id, cat)
+    cat = payload.category.strip()
+    if cat:
+        _ensure_custom_category(db, user.active_shop_id, cat)
 
     p = Product(
         id=f'p-{uuid.uuid4().hex[:8]}',
@@ -203,8 +241,9 @@ async def update_product(
         await delete_cloudinary_image(p.image_public_id)
 
     is_admin = user.role == 'admin'
-    cat = payload.category.strip() or 'General Retail'
-    _ensure_custom_category(db, user.active_shop_id, cat)
+    cat = payload.category.strip()
+    if cat:
+        _ensure_custom_category(db, user.active_shop_id, cat)
 
     p.name = payload.name.strip()
     p.barcode = payload.barcode
@@ -262,8 +301,9 @@ def import_products(
     is_admin = user.role == 'admin'
     added = 0
     for row in payload.products:
-        cat = row.category.strip() or 'General Retail'
-        _ensure_custom_category(db, user.active_shop_id, cat)
+        cat = row.category.strip()
+        if cat:
+            _ensure_custom_category(db, user.active_shop_id, cat)
         p = Product(
             id=f'p-{uuid.uuid4().hex[:8]}',
             shop_id=user.active_shop_id,

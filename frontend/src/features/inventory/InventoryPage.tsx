@@ -10,8 +10,10 @@ import {
   List,
   Plus,
   Search,
+  Tag,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -23,7 +25,12 @@ import { PricingCalculator } from '@/features/pricing/PricingCalculator';
 import { useTranslation } from '@/i18n';
 import { apiFetch } from '@/lib/api/client';
 import { calcMarginPct, d, formatINR, round2 } from '@/lib/money';
-import type { PaginatedResponse, Product } from '@/lib/types/domain';
+import type {
+  CategoryCreateResponse,
+  CategoryDeleteResponse,
+  PaginatedResponse,
+  Product,
+} from '@/lib/types/domain';
 import { exportProductsCsv, exportProductsExcel, parseImportFile } from './csvExcel';
 import { ProductFormModal } from './ProductFormModal';
 
@@ -31,7 +38,7 @@ const LazyProduct3DModal = React.lazy(() => import('@/features/viewer3d/Product3
 
 export function InventoryPage() {
   const { t } = useTranslation();
-  const { isAdmin, user } = useAuth();
+  const { isAdmin, user, refreshSettings } = useAuth();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -48,6 +55,9 @@ export function InventoryPage() {
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [viewerProduct, setViewerProduct] = useState<Product | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [categoryError, setCategoryError] = useState<string | null>(null);
+  const [deleteCategoryTarget, setDeleteCategoryTarget] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -131,6 +141,55 @@ export function InventoryPage() {
       void queryClient.invalidateQueries({ queryKey: ['billing-product-search'] });
       void queryClient.invalidateQueries({ queryKey: ['product-categories'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+
+  const createCategoryMutation = useMutation({
+    mutationFn: (name: string) =>
+      apiFetch<CategoryCreateResponse>('/api/products/categories', {
+        method: 'POST',
+        body: { name },
+      }),
+    onSuccess: async (res) => {
+      setNewCategoryName('');
+      setCategoryError(null);
+      setStatusMsg(`Category "${res.category}" created.`);
+      void queryClient.invalidateQueries({ queryKey: ['product-categories'] });
+      void queryClient.invalidateQueries({ queryKey: ['billing-inventory-browse'] });
+      await refreshSettings();
+    },
+    onError: (err) => {
+      setCategoryError(err instanceof Error ? err.message : 'Failed to create category');
+    },
+  });
+
+  const deleteCategoryMutation = useMutation({
+    mutationFn: (name: string) =>
+      apiFetch<CategoryDeleteResponse>(
+        `/api/products/categories?name=${encodeURIComponent(name)}`,
+        { method: 'DELETE' }
+      ),
+    onSuccess: async (res) => {
+      setDeleteCategoryTarget(null);
+      setCategoryError(null);
+      if (categoryFilter.toLowerCase() === res.deleted.toLowerCase()) {
+        setCategoryFilter('all');
+        setPage(1);
+      }
+      setStatusMsg(
+        res.clearedProducts > 0
+          ? `Deleted category "${res.deleted}" and cleared it from ${res.clearedProducts} product(s).`
+          : `Deleted category "${res.deleted}".`
+      );
+      void queryClient.invalidateQueries({ queryKey: ['product-categories'] });
+      void queryClient.invalidateQueries({ queryKey: ['products'] });
+      void queryClient.invalidateQueries({ queryKey: ['products-valuation'] });
+      void queryClient.invalidateQueries({ queryKey: ['billing-inventory-browse'] });
+      await refreshSettings();
+    },
+    onError: (err) => {
+      setDeleteCategoryTarget(null);
+      setCategoryError(err instanceof Error ? err.message : 'Failed to delete category');
     },
   });
 
@@ -288,6 +347,112 @@ export function InventoryPage() {
         </select>
       </div>
 
+      {/* Shop-Only Categories Bar (Create / Filter / Delete) */}
+      <Card className="p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <Tag className="h-3.5 w-3.5 text-primary" />
+            <span>Your Categories ({categoryList.length})</span>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const trimmed = newCategoryName.trim();
+              if (!trimmed) return;
+              createCategoryMutation.mutate(trimmed);
+            }}
+            className="flex items-center gap-2"
+          >
+            <Input
+              value={newCategoryName}
+              onChange={(e) => {
+                setNewCategoryName(e.target.value);
+                if (categoryError) setCategoryError(null);
+              }}
+              placeholder="New category name..."
+              className="h-8 w-44 sm:w-52 text-xs"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs"
+              disabled={!newCategoryName.trim() || createCategoryMutation.isPending}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Create Category
+            </Button>
+          </form>
+        </div>
+
+        {categoryError && (
+          <p className="text-xs text-destructive">{categoryError}</p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setCategoryFilter('all');
+              setPage(1);
+            }}
+            className={`px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+              categoryFilter === 'all'
+                ? 'bg-primary text-primary-foreground'
+                : 'bg-muted text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            All ({data?.total ?? 0})
+          </button>
+
+          {categoryList.length === 0 ? (
+            <span className="text-xs text-muted-foreground px-2">
+              No categories yet. Create your own category above.
+            </span>
+          ) : (
+            categoryList.map((cat) => {
+              const active = categoryFilter === cat;
+              return (
+                <div
+                  key={cat}
+                  className={`inline-flex items-center rounded-full text-xs font-medium transition-colors ${
+                    active
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-muted text-foreground'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategoryFilter(cat);
+                      setPage(1);
+                    }}
+                    className="px-2.5 py-1 cursor-pointer hover:opacity-85"
+                  >
+                    {cat}
+                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteCategoryTarget(cat)}
+                      className={`pr-2 pl-0.5 py-1 cursor-pointer ${
+                        active
+                          ? 'text-primary-foreground/80 hover:text-primary-foreground'
+                          : 'text-muted-foreground hover:text-destructive'
+                      }`}
+                      title={`Delete category ${cat}`}
+                      aria-label={`Delete category ${cat}`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </Card>
+
       {isAdmin && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <Card className="p-3">
@@ -369,7 +534,7 @@ export function InventoryPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-muted-foreground">{p.category}</td>
+                      <td className="px-4 py-3 text-muted-foreground">{p.category || '—'}</td>
                       <td className="px-4 py-3 text-right font-semibold tabular-nums">
                         {formatINR(p.sellingPrice)}
                       </td>
@@ -459,7 +624,7 @@ export function InventoryPage() {
                 )}
                 <div>
                   <p className="font-semibold text-sm line-clamp-2">{p.name}</p>
-                  <p className="text-xs text-muted-foreground">{p.category}</p>
+                  <p className="text-xs text-muted-foreground">{p.category || 'Uncategorized'}</p>
                 </div>
               </div>
               <div className="flex items-center justify-between pt-2 border-t border-border">
@@ -529,6 +694,18 @@ export function InventoryPage() {
         description={`Are you sure you want to delete "${deleteTarget?.name}"?`}
         confirmLabel="Delete"
         loading={deleteMutation.isPending}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteCategoryTarget)}
+        onClose={() => setDeleteCategoryTarget(null)}
+        onConfirm={() => {
+          if (deleteCategoryTarget) deleteCategoryMutation.mutate(deleteCategoryTarget);
+        }}
+        title="Delete Category"
+        description={`Delete category "${deleteCategoryTarget}"? Any products in this category will remain in inventory with no category assigned.`}
+        confirmLabel="Delete Category"
+        loading={deleteCategoryMutation.isPending}
       />
 
       {viewerProduct && (

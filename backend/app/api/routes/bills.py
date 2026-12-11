@@ -153,7 +153,8 @@ def create_bill(
             disc = r2(min(gross, raw_disc))
 
         after_disc = max(Decimal('0.00'), gross - disc)
-        if tax_inclusive and tax_rate > 0:
+        item_tax_inclusive = item.taxInclusive if item.taxInclusive is not None else tax_inclusive
+        if item_tax_inclusive and tax_rate > 0:
             divisor = Decimal('1') + (tax_rate / Decimal('100'))
             taxable = r2(after_disc / divisor)
             tax = r2(after_disc - taxable)

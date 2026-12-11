@@ -333,7 +333,7 @@ export function NewBillPage() {
           discountMode: it.discountMode,
           discountValue: it.discountValue,
           taxPercent: it.taxPercent,
-          taxInclusive,
+          taxInclusive: it.taxInclusive ?? taxInclusive,
         })),
         billDiscountMode: cart.billDiscountMode,
         billDiscountValue: cart.billDiscountValue,
@@ -603,13 +603,14 @@ export function NewBillPage() {
                 </thead>
                 <tbody className="divide-y divide-border">
                   {cart.items.map((item) => {
+                    const itemTaxInclusive = item.taxInclusive ?? taxInclusive;
                     const lineRes = calcLineTotals({
                       unitPrice: item.unitPrice,
                       quantity: item.quantity,
                       discountMode: item.discountMode,
                       discountValue: item.discountValue,
                       taxPercent: item.taxPercent,
-                      taxInclusive,
+                      taxInclusive: itemTaxInclusive,
                     });
                     const isExpired = Boolean(item.expiryDate && item.expiryDate < todayStr);
                     const invProduct = item.productId ? inventoryMap.get(item.productId) : undefined;
@@ -621,6 +622,27 @@ export function NewBillPage() {
                           <div className="font-medium">{item.name}</div>
                           <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-xs text-muted-foreground">
                             <span>GST {item.taxPercent}%</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCart((prev) => ({
+                                  ...prev,
+                                  items: prev.items.map((it) =>
+                                    it.lineId === item.lineId
+                                      ? { ...it, taxInclusive: !itemTaxInclusive }
+                                      : it
+                                  ),
+                                }))
+                              }
+                              className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold cursor-pointer transition-colors ${
+                                itemTaxInclusive
+                                  ? 'bg-muted border-input text-foreground'
+                                  : 'bg-primary/10 border-primary/40 text-primary'
+                              }`}
+                              title="Toggle per-item price includes or excludes GST"
+                            >
+                              {itemTaxInclusive ? 'Incl. GST' : 'Excl. GST'}
+                            </button>
                             {maxStock !== undefined && (
                               <span className={maxStock <= 0 ? 'text-destructive font-medium' : ''}>
                                 · Stock: {maxStock} {item.unit}
@@ -1011,9 +1033,7 @@ export function NewBillPage() {
               </div>
             </div>
             <div className="flex justify-between">
-              <span className="text-muted-foreground">
-                {t('billing.taxTotal')} ({taxInclusive ? 'Incl.' : 'Excl.'})
-              </span>
+              <span className="text-muted-foreground">{t('billing.taxTotal')}</span>
               <span className="tabular-nums">{formatINR(totals.taxTotal)}</span>
             </div>
           </div>

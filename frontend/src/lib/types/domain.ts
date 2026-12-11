@@ -203,6 +203,7 @@ export interface CartItem {
   isQuickItem?: boolean;
   saveToInventory?: boolean;
   priceOverridden?: boolean;
+  taxInclusive?: boolean;
 }
 
 export interface DraftCart {

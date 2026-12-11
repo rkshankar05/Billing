@@ -89,6 +89,7 @@ export interface CreateBillPayload {
     discountValue: string;
     batchId?: string;
     saveToInventory?: boolean;
+    taxInclusive?: boolean;
   }[];
   billDiscountMode: 'amount' | 'percent';
   billDiscountValue: string;
@@ -775,7 +776,7 @@ export async function handleMockRequest<T>(
         discountMode: it.discountMode,
         discountValue: it.discountValue,
         taxPercent: it.taxPercent,
-        taxInclusive,
+        taxInclusive: it.taxInclusive ?? taxInclusive,
       })),
       billDiscountMode: payload.billDiscountMode,
       billDiscountValue: payload.billDiscountValue,

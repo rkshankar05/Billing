@@ -827,6 +827,33 @@ def test_deployment_otp_never_leaks_and_strict_inventory_isolation(monkeypatch):
         )
         assert cross.status_code == 404
 
+        # 4. Billing with per-item taxInclusive=False (Excl. GST) adds tax on top for that item
+        excl_bill = client.post(
+            '/api/bills',
+            json={
+                'idempotencyKey': f'excl-gst-{uuid.uuid4()}',
+                'items': [
+                    {
+                        'productId': pid_a,
+                        'name': 'Shop A Exclusive Med',
+                        'unit': 'strip',
+                        'quantity': 1,
+                        'unitPrice': '100.00',
+                        'taxPercent': '10',
+                        'discountMode': 'amount',
+                        'discountValue': '0',
+                        'taxInclusive': False,
+                    }
+                ],
+                'paymentMethod': 'cash',
+            },
+            headers={'Authorization': f'Bearer {token_a}'},
+        )
+        assert excl_bill.status_code == 200
+        assert excl_bill.json()['taxableTotal'] == '100.00'
+        assert excl_bill.json()['taxTotal'] == '10.00'
+        assert excl_bill.json()['grandTotal'] == '110.00'
+
 
 def test_category_crud_isolation_and_clear_shop_db_data():
     with TestClient(app) as client:

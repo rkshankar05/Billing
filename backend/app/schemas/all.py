@@ -304,6 +304,7 @@ class BillItemIn(BaseModel):
     discountValue: str = '0'
     batchId: str | None = None
     saveToInventory: bool = False
+    taxInclusive: bool | None = None
 
 
 class CreateBillIn(BaseModel):

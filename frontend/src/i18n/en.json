@@ -118,5 +118,24 @@
     "actions": "Actions",
     "noData": "No records found",
     "retry": "Retry"
+  },
+  "stockAlert": {
+    "buttonLabel": "Stock Alerts",
+    "modalTitle": "Low & Out of Stock Alert",
+    "modalSubtitle": "Items below minimum stock threshold need restocking.",
+    "outOfStock": "Out of Stock",
+    "lowStock": "Low Stock",
+    "allClear": "All products are above their minimum stock threshold.",
+    "alertsToday": "Alerts today",
+    "unlimited": "Unlimited",
+    "customize": "Customize Alerts",
+    "enableAuto": "Enable automatic pop-up alerts",
+    "maxAlertsLabel": "How many times per day (0 = unlimited)",
+    "frequencyLabel": "How frequently (minutes)",
+    "savePrefs": "Save Alert Settings",
+    "prefsSaved": "Alert preferences saved.",
+    "resetCount": "Reset Today's Count",
+    "goToStock": "Go to Add Stock",
+    "dismiss": "Dismiss"
   }
 }

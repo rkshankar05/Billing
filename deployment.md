@@ -23,7 +23,7 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env          # Fill in Cloudinary / SMTP / Supabase if needed
+cp .env.example .env          # Fill in Cloudinary / Resend / Supabase if needed
 alembic upgrade head
 uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload
 ```
@@ -64,12 +64,10 @@ Never commit `.env` files or real secrets. Only `.env.example` templates are tra
 | `CLOUDINARY_API_KEY` | Cloudinary API key | `<api_key>` |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret | `<api_secret>` |
 | `CLOUDINARY_UPLOAD_FOLDER` | Upload folder | `vyaparbill/products` |
-| `SMTP_HOST` | SMTP hostname (NOT `http://localhost:...`) | `smtp.gmail.com` |
-| `SMTP_PORT` | SMTP port (`587` STARTTLS or `465` SSL) | `587` |
-| `SMTP_USER` | Gmail address | `you@gmail.com` |
-| `SMTP_PASS` | 16-char Google App Password | `xxxx xxxx xxxx xxxx` |
-| `SMTP_FROM` | Sender header | `"VyaparBill <you@gmail.com>"` |
+| `RESEND_API_KEY` | Resend API key for 6-digit email OTP (`re_...`) | `re_xxxxxxxxx` |
+| `RESEND_FROM_EMAIL` | Verified sender or Resend onboarding address | `"VyaparBill <onboarding@resend.dev>"` |
 | `OTP_EXPIRE_MINUTES` | OTP validity window | `10` |
+| `OTP_ALLOW_DEV_PREVIEW` | `true` for local dev preview without Resend, `false` in prod | `false` |
 
 ### `frontend/.env`
 | Variable | Purpose | Value |
@@ -121,7 +119,7 @@ Never commit `.env` files or real secrets. Only `.env.example` templates are tra
    - `CORS_ORIGINS` = `https://<your-project>.vercel.app`
    - `SUPABASE_URL` & `SUPABASE_ANON_KEY`
    - `CLOUDINARY_URL` (format: `cloudinary://<key>:<secret>@<cloud_name>`) or the 3 `CLOUDINARY_*` keys
-   - Optional OTP Email: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587` (or `465`), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
+   - Optional OTP Email: `RESEND_API_KEY`, `RESEND_FROM_EMAIL="VyaparBill <onboarding@resend.dev>"` (works on Render Free Tier over HTTPS!)
 3. Render builds `backend/Dockerfile`, runs `alembic upgrade head`, and starts `uvicorn` with health check `/api/health`.
 
 ### Step C: Vercel (Frontend + Same-Site `/api/*` Proxy)
@@ -143,7 +141,7 @@ Never commit `.env` files or real secrets. Only `.env.example` templates are tra
 | Issue | Cause | Fix |
 |---|---|---|
 | `ECONNREFUSED 127.0.0.1:8002` / `503` / `500` | Backend is not running on port `8002` | Start `uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload` inside `backend/` |
-| `Failed to send OTP email: [Errno 101] Network is unreachable` | Cloud free tier blocks outbound SMTP (`25`/`465`/`587`) or IPv6 is unreachable | Verify SMTP host/port (`587` STARTTLS or `465` SSL) and ensure outbound SMTP is allowed by your host (Render Free Tier blocks SMTP ports) |
-| OTP falls back to `dev_preview` instead of emailing | `SMTP_HOST` invalid (e.g. `http://localhost:5173/`) or `SMTP_PASS` wrong | Set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, and a valid 16-char Gmail App Password |
+| `Failed to send OTP email: Resend API error (403/401)` | Invalid `RESEND_API_KEY` or unverified `RESEND_FROM_EMAIL` domain | Check `RESEND_API_KEY` in Render/env and use `"VyaparBill <onboarding@resend.dev>"` or a verified domain |
+| `OTP email delivery is not configured on the server` | `RESEND_API_KEY` missing and `OTP_ALLOW_DEV_PREVIEW=false` | Set `RESEND_API_KEY` in production or `OTP_ALLOW_DEV_PREVIEW=true` in local dev |
 | Cloudinary not detected | `CLOUDINARY_URL` is a browser `https://console.cloudinary.com/...` link | Use `cloudinary://<API_KEY>:<API_SECRET>@<CLOUD_NAME>` or set the 3 `CLOUDINARY_*` vars |
 | Render cold-start timeout | Render free tier sleeps after 15 min idle | App automatically shows `"Server starting up..."` after `2.5s` and retries |

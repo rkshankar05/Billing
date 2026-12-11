@@ -1,11 +1,9 @@
 import hashlib
 import hmac
 import secrets
-import smtplib
-import socket
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 
+import httpx
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,43 +16,44 @@ def _hash_otp(code: str, salt: str) -> str:
     return hashlib.sha256(f'{salt}:{code}'.encode('utf-8')).hexdigest()
 
 
-def _resolve_ipv4_host(host: str, port: int) -> str:
-    """Prefer IPv4 resolution to avoid Errno 101 in containers without IPv6 routing."""
-    try:
-        ipv4_info = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
-        if ipv4_info:
-            return str(ipv4_info[0][4][0])
-    except OSError:
-        pass
-    return host
-
-
 def _send_email_otp(recipient_email: str, code: str, purpose: str) -> None:
-    msg = EmailMessage()
-    msg['Subject'] = f'VyaparBill Verification Code: {code}'
-    msg['From'] = settings.SMTP_FROM or settings.SMTP_USER
-    msg['To'] = recipient_email
-    msg.set_content(
+    subject = f'VyaparBill Verification Code: {code}'
+    text_body = (
         f'Your VyaparBill 6-digit OTP for {purpose} is: {code}\n\n'
         f'This code expires in {settings.OTP_EXPIRE_MINUTES} minutes. Do not share it with anyone.'
     )
-
-    host = settings.SMTP_HOST.strip()
-    port = settings.SMTP_PORT
-    connect_host = _resolve_ipv4_host(host, port)
-
-    if port == 465:
-        with smtplib.SMTP_SSL(connect_host, port, timeout=15) as server:
-            server._host = host  # preserve original hostname for TLS SNI / cert check
-            server.login(settings.SMTP_USER, settings.SMTP_PASS)
-            server.send_message(msg)
-        return
-
-    with smtplib.SMTP(connect_host, port, timeout=15) as server:
-        server._host = host  # preserve original hostname for TLS SNI / cert check
-        server.starttls()
-        server.login(settings.SMTP_USER, settings.SMTP_PASS)
-        server.send_message(msg)
+    html_body = (
+        '<div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">'
+        '<h2 style="margin:0 0 12px;color:#0f172a;">VyaparBill Verification Code</h2>'
+        f'<p style="color:#475569;margin:0 0 16px;">Use the 6-digit OTP below to complete your <strong>{purpose}</strong> request:</p>'
+        f'<div style="font-size:28px;font-weight:700;letter-spacing:6px;color:#0f172a;background:#f8fafc;padding:14px 20px;border-radius:8px;text-align:center;margin:0 0 16px;">{code}</div>'
+        f'<p style="color:#64748b;font-size:13px;margin:0;">This code expires in {settings.OTP_EXPIRE_MINUTES} minutes. Do not share it with anyone.</p>'
+        '</div>'
+    )
+    response = httpx.post(
+        settings.RESEND_API_URL,
+        headers={
+            'Authorization': f'Bearer {settings.RESEND_API_KEY.strip()}',
+            'Content-Type': 'application/json',
+        },
+        json={
+            'from': settings.RESEND_FROM_EMAIL.strip(),
+            'to': [recipient_email],
+            'subject': subject,
+            'text': text_body,
+            'html': html_body,
+        },
+        timeout=15.0,
+    )
+    if response.status_code >= 400:
+        detail = response.text
+        try:
+            payload = response.json()
+            if isinstance(payload, dict) and payload.get('message'):
+                detail = str(payload['message'])
+        except Exception:
+            pass
+        raise RuntimeError(f'Resend API error ({response.status_code}): {detail}')
 
 
 def issue_otp(db: Session, identifier: str, purpose: str, email: str | None) -> dict[str, object]:
@@ -76,7 +75,7 @@ def issue_otp(db: Session, identifier: str, purpose: str, email: str | None) -> 
     db.add(challenge)
     db.commit()
 
-    if email and settings.is_smtp_configured:
+    if email and settings.is_resend_configured:
         try:
             _send_email_otp(email, code, purpose)
             return {
@@ -104,7 +103,7 @@ def issue_otp(db: Session, identifier: str, purpose: str, email: str | None) -> 
     db.commit()
     raise HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail='OTP email delivery is not configured on the server. Set SMTP_* environment variables in deployment.',
+        detail='OTP email delivery is not configured on the server. Set RESEND_API_KEY and RESEND_FROM_EMAIL environment variables in deployment.',
     )
 
 

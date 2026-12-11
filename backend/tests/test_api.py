@@ -8,7 +8,7 @@ from app.main import app
 
 @pytest.fixture(autouse=True)
 def _offline_otp_preview(monkeypatch):
-    monkeypatch.setattr(settings, 'SMTP_HOST', '')
+    monkeypatch.setattr(settings, 'RESEND_API_KEY', '')
     monkeypatch.setattr(settings, 'OTP_ALLOW_DEV_PREVIEW', True)
 
 
@@ -748,9 +748,9 @@ def test_billing_cannot_exceed_stock_and_saas_category_isolation():
 
 def test_deployment_otp_never_leaks_and_strict_inventory_isolation(monkeypatch):
     with TestClient(app) as client:
-        # 1. With OTP_ALLOW_DEV_PREVIEW=False (deployment default) and no SMTP, OTP request must return 503 (never leak OTP)
+        # 1. With OTP_ALLOW_DEV_PREVIEW=False (deployment default) and no Resend key, OTP request must return 503 (never leak OTP)
         monkeypatch.setattr(settings, 'OTP_ALLOW_DEV_PREVIEW', False)
-        monkeypatch.setattr(settings, 'SMTP_HOST', '')
+        monkeypatch.setattr(settings, 'RESEND_API_KEY', '')
         blocked = client.post(
             '/api/auth/otp/request',
             json={'identifier': f'deploy-{uuid.uuid4().hex[:6]}@gmail.com', 'purpose': 'signup'},
@@ -1099,50 +1099,34 @@ def test_category_rename_type_cascade_csv_import_and_purchase_validation(monkeyp
     from app.core.config import settings
     from app.services import otp_service
 
-    # 1. Verify SMTP-only OTP delivery (STARTTLS port 587 & SSL port 465) + end-to-end OTP verification
-    sent_messages: list[dict[str, object]] = []
+    # 1. Verify Resend API OTP delivery + error handling + end-to-end OTP verification
+    sent_requests: list[dict[str, object]] = []
 
-    class FakeSMTP:
-        def __init__(self, host: str, port: int, timeout: int = 15):
-            self.host = host
-            self.port = port
-            self.timeout = timeout
-            self.tls_started = False
-            self.logged_in = False
+    class FakeResponse:
+        def __init__(self, status_code: int = 200, payload: dict | None = None, text: str = ''):
+            self.status_code = status_code
+            self._payload = payload or {'id': 're_msg_123'}
+            self.text = text or str(self._payload)
 
-        def __enter__(self):
-            return self
+        def json(self):
+            return self._payload
 
-        def __exit__(self, *args):
-            return False
+    def fake_httpx_post(url: str, *, headers: dict, json: dict, timeout: float):
+        sent_requests.append(
+            {
+                'url': url,
+                'headers': headers,
+                'json': json,
+                'timeout': timeout,
+            }
+        )
+        if json.get('to') == ['fail-resend@gmail.com']:
+            return FakeResponse(status_code=403, payload={'message': 'Invalid API key'})
+        return FakeResponse(status_code=200, payload={'id': 're_msg_123'})
 
-        def starttls(self):
-            self.tls_started = True
-
-        def login(self, user: str, password: str):
-            assert user == 'shop@gmail.com'
-            assert password == 'app-pass-16chars'
-            self.logged_in = True
-
-        def send_message(self, msg):
-            sent_messages.append(
-                {
-                    'port': self.port,
-                    'tls': self.tls_started,
-                    'logged_in': self.logged_in,
-                    'to': msg['To'],
-                    'subject': msg['Subject'],
-                    'body': msg.get_content(),
-                }
-            )
-
-    monkeypatch.setattr(otp_service.smtplib, 'SMTP', FakeSMTP)
-    monkeypatch.setattr(otp_service.smtplib, 'SMTP_SSL', FakeSMTP)
-    monkeypatch.setattr(settings, 'SMTP_HOST', '127.0.0.1')
-    monkeypatch.setattr(settings, 'SMTP_PORT', 587)
-    monkeypatch.setattr(settings, 'SMTP_USER', 'shop@gmail.com')
-    monkeypatch.setattr(settings, 'SMTP_PASS', 'app-pass-16chars')
-    monkeypatch.setattr(settings, 'SMTP_FROM', 'VyaparBill <shop@gmail.com>')
+    monkeypatch.setattr(otp_service.httpx, 'post', fake_httpx_post)
+    monkeypatch.setattr(settings, 'RESEND_API_KEY', 're_test_key_123')
+    monkeypatch.setattr(settings, 'RESEND_FROM_EMAIL', 'VyaparBill <onboarding@resend.dev>')
 
     with TestClient(app) as client:
         email = f'imp-{uuid.uuid4().hex[:6]}@gmail.com'
@@ -1152,26 +1136,28 @@ def test_category_rename_type_cascade_csv_import_and_purchase_validation(monkeyp
         assert otp_req.status_code == 200
         assert otp_req.json()['channel'] == 'email'
         assert otp_req.json()['devPreviewCode'] is None
-        assert len(sent_messages) == 1
-        assert sent_messages[0]['port'] == 587
-        assert sent_messages[0]['tls'] is True
-        assert sent_messages[0]['logged_in'] is True
-        assert sent_messages[0]['to'] == email
+        assert len(sent_requests) == 1
+        req_data = sent_requests[0]
+        assert req_data['url'] == settings.RESEND_API_URL
+        assert req_data['headers']['Authorization'] == 'Bearer re_test_key_123'
+        payload = req_data['json']
+        assert payload['from'] == 'VyaparBill <onboarding@resend.dev>'
+        assert payload['to'] == [email]
+        assert 'VyaparBill Verification Code:' in payload['subject']
 
-        match = re.search(r'\b(\d{6})\b', str(sent_messages[0]['body']))
+        match = re.search(r'\b(\d{6})\b', str(payload['text']))
         assert match is not None
         otp = match.group(1)
 
-        # Also verify SSL port 465 path directly
-        monkeypatch.setattr(settings, 'SMTP_PORT', 465)
-        otp_service._send_email_otp(email, '123456', 'login')
-        assert sent_messages[-1]['port'] == 465
+        # Verify Resend API 4xx propagates cleanly as 502 Bad Gateway
+        fail_req = client.post(
+            '/api/auth/otp/request', json={'identifier': 'fail-resend@gmail.com', 'purpose': 'signup'}
+        )
+        assert fail_req.status_code == 502
+        assert 'Resend API error (403)' in fail_req.json()['detail']
 
-        # Reset SMTP settings so remaining tests aren't affected
-        monkeypatch.setattr(settings, 'SMTP_HOST', '')
-        monkeypatch.setattr(settings, 'SMTP_PORT', 587)
-        monkeypatch.setattr(settings, 'SMTP_USER', '')
-        monkeypatch.setattr(settings, 'SMTP_PASS', '')
+        # Reset Resend settings so remaining tests aren't affected
+        monkeypatch.setattr(settings, 'RESEND_API_KEY', '')
 
         token = client.post(
             '/api/auth/signup',

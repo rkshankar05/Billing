@@ -72,7 +72,7 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # Optional: add Supabase DATABASE_URL, CLOUDINARY_URL, SMTP_*
+cp .env.example .env   # Optional: add Supabase DATABASE_URL, CLOUDINARY_URL, RESEND_API_KEY
 alembic upgrade head
 uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload
 ```

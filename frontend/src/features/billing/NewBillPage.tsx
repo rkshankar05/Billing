@@ -39,6 +39,7 @@ import type {
 import { generateUuid } from '@/lib/utils';
 import { HeldBillsModal } from './HeldBillsModal';
 import { QuickItemModal } from './QuickItemModal';
+import { StockAlertPopup } from '@/features/stock/StockAlertPopup';
 
 const ACTIVE_CART_KEY = 'vyaparbill_active_cart_v1';
 
@@ -570,6 +571,8 @@ export function NewBillPage() {
               <Clock className="h-4 w-4" />
               {t('billing.resumeHeld')} ({heldBills.length})
             </Button>
+
+            <StockAlertPopup context="billing" />
           </div>
         </Card>
 

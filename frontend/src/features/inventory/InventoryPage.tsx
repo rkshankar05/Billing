@@ -37,6 +37,7 @@ import type {
 import { exportProductsCsv, exportProductsExcel } from './csvExcel';
 import { ImportInventoryModal } from './ImportInventoryModal';
 import { ProductFormModal } from './ProductFormModal';
+import { StockAlertPopup } from '@/features/stock/StockAlertPopup';
 
 const LazyProduct3DModal = React.lazy(() => import('@/features/viewer3d/Product3DModal'));
 
@@ -268,6 +269,7 @@ export function InventoryPage() {
             <Download className="h-4 w-4" />
             Excel
           </Button>
+          <StockAlertPopup context="inventory" />
         </div>
 
         <div className="flex items-center gap-1 rounded-lg border border-border p-1 bg-card">

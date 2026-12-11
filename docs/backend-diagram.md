@@ -18,7 +18,7 @@ flowchart TD
     Deps --> RMed["routes/media.py (/media/upload)"]
 
     RAuth --> OTP["otp_service.py"]
-    OTP -->|"SMTP_PORT 587 (STARTTLS) / 465 (SSL)"| SMTP["smtplib.SMTP / SMTP_SSL (IPv4-preferred)"]
+    OTP -->|"HTTPS POST /emails"| Resend["Resend Email API (api.resend.com)"]
 
     RMed --> Cloud["cloudinary_service.py (Cloudinary CDN)"]
     RSet --> Cloud

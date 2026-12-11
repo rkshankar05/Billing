@@ -15,12 +15,10 @@ class Settings(BaseSettings):
     COOKIE_SECURE: bool = False
     CORS_ORIGINS: str = 'http://localhost:5173'
 
-    # Email OTP via SMTP (e.g., Gmail App Password); falls back to dev preview if unset
-    SMTP_HOST: str = ''
-    SMTP_PORT: int = 587
-    SMTP_USER: str = ''
-    SMTP_PASS: str = ''
-    SMTP_FROM: str = ''
+    # Email OTP via Resend API (https://resend.com); falls back to dev preview if unset and OTP_ALLOW_DEV_PREVIEW=true
+    RESEND_API_KEY: str = ''
+    RESEND_FROM_EMAIL: str = 'VyaparBill <onboarding@resend.dev>'
+    RESEND_API_URL: str = 'https://api.resend.com/emails'
     OTP_EXPIRE_MINUTES: int = 10
     OTP_ALLOW_DEV_PREVIEW: bool = False
 
@@ -77,8 +75,8 @@ class Settings(BaseSettings):
         return bool(cloud_name and api_key and api_secret)
 
     @property
-    def is_smtp_configured(self) -> bool:
-        return bool(self.SMTP_HOST.strip() and self.SMTP_USER.strip() and self.SMTP_PASS.strip())
+    def is_resend_configured(self) -> bool:
+        return bool(self.RESEND_API_KEY.strip() and self.RESEND_FROM_EMAIL.strip())
 
 
 settings = Settings()

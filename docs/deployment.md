@@ -38,6 +38,7 @@ To connect FastAPI to your live Supabase database:
    - `DATABASE_URL`: your Supabase Transaction Pooler URI
    - `CORS_ORIGINS`: your Vercel URL (e.g., `https://vyaparbill.vercel.app`)
    - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
+   - `RESEND_API_KEY` and `RESEND_FROM_EMAIL` (for 6-digit email OTP over HTTPS)
 4. Render builds `backend/Dockerfile`, runs `alembic upgrade head` against Supabase Postgres, seeds initial demo users if empty, and starts `uvicorn`.
 
 ## Step 4: Deploy Frontend (Vercel Hobby Free Tier)
